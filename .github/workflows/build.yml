@@ -22,6 +22,10 @@ jobs:
           java-version: "21"
       - uses: gradle/actions/setup-gradle@v4
       - uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: "17093898" # 24.0 supports the 37.0 platform path
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
       - name: Android SDK and NDK
         run: sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "cmake;3.22.1" "ndk;29.0.14206865"
       - name: Test Lua models and native runtime
