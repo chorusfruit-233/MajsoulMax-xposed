@@ -264,6 +264,17 @@ test("private overlay does not enable forwarding or retain identity data", funct
     package.loaded.lq_private_pb = nil
 end)
 
+test("private panel distinguishes omitted wall counts from the last draw", function()
+    local data, emit = sink()
+    local routes = panel(M, emit, json)
+    routes.ActionNewRound({left_tile_count=69})
+    routes.ActionDealTile({seat=1})
+    routes.ActionDealTile({seat=2,left_tile_count=0})
+    assert(json.decode(data[5][1]).left==69)
+    assert(json.decode(data[5][2]).left==nil)
+    assert(json.decode(data[5][3]).left==0)
+end)
+
 test("panel restore waits for typed callbacks and supersedes incomplete batches", function()
     local data, emit = sink()
     local routes = panel(M,emit,json)

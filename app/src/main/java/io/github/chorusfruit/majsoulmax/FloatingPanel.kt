@@ -94,6 +94,7 @@ internal class FloatingPanel(private val preview: Boolean = false, private val o
         private val waits = label(13, Color.WHITE)
         private val other = label(12, pale)
         private val note = label(12, pale)
+        private val forecast = label(12, mint)
         private val defense = label(13, gold, true)
         private val scroll = ScrollView(context)
         private val compact get() = collapsed ?: advice.idle
@@ -143,7 +144,7 @@ internal class FloatingPanel(private val preview: Boolean = false, private val o
             metric.background = shape(Color.rgb(34, 79, 68), 8)
             lead.addView(metric, WRAP, WRAP)
             body.addView(lead, MATCH, WRAP)
-            for (line in listOf(counts, waits, other, note, defense)) {
+            for (line in listOf(counts, waits, other, note, defense, forecast)) {
                 line.setPadding(0, dp(6), 0, 0)
                 body.addView(line, MATCH, WRAP)
             }
@@ -184,6 +185,7 @@ internal class FloatingPanel(private val preview: Boolean = false, private val o
             other.line(TileArt.inline(advice.other, dp(25)))
             note.line(TileArt.inline(advice.note, dp(25)))
             defense.line(TileArt.inline(advice.defense, dp(25)))
+            forecast.line(advice.forecast)
             if (!preserveScroll) scroll.scrollTo(0, 0)
             requestLayout()
         }

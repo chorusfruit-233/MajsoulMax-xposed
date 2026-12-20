@@ -124,7 +124,7 @@ func (r *round) scorer(tiles []int) *model.PlayerInfo {
 	p.HandTiles34 = tiles
 	p.NumRedFives = make([]int, 3)
 	p.IsTsumo = true
-	p.IsRiichi = !p.IsNaki() && (!r.wallKnown || p.LeftDrawTilesCount-r.players >= 4)
+	p.IsRiichi = !p.IsNaki() && (!r.wallKnown || p.LeftDrawTilesCount-r.drawDistance() >= 4)
 	return &p
 }
 
@@ -332,7 +332,8 @@ func (r *round) candidates(d *danger, buf *[14]candidate) []candidate {
 	p := r.p
 	h := newHand(p.HandTiles34, len(p.Melds))
 	total := util.CountOfTiles34(p.LeftTiles34)
-	twoDraws := total >= 2 && (!r.wallKnown || p.LeftDrawTilesCount >= 2*r.players)
+	draws := r.remainingDraws()
+	twoDraws := total >= 2 && draws >= 2
 	if util.CountOfTiles34(p.HandTiles34)%3 == 1 {
 		options := []candidate{r.evaluate(h, -1, false)}
 		if n := options[0].shanten; n > 0 && twoDraws && !p.IsRiichi && len(r.calls) == 0 {
@@ -363,7 +364,7 @@ func (r *round) candidates(d *danger, buf *[14]candidate) []candidate {
 	// Do not cling to an exhausted wait or a hand that cannot win.
 	// Preserve formal tenpai near exhaustive draw.
 	target := closest
-	if live != 99 && !(closest == 0 && r.wallKnown && p.LeftDrawTilesCount < r.players) {
+	if live != 99 && !(closest == 0 && draws == 0) {
 		target = live
 	}
 	if target > 0 && twoDraws {
@@ -378,7 +379,7 @@ func (r *round) candidates(d *danger, buf *[14]candidate) []candidate {
 			// Retain valuable tiles when efficiency is close. Reduce
 			// their influence as the wall runs out.
 			bonus := 0.085
-			if r.wallKnown && p.LeftDrawTilesCount < 3*r.players {
+			if draws < 3 {
 				bonus = 0.03
 			}
 			c.score *= 1 + bonus*float64(min(c.dora, 5))

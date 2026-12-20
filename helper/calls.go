@@ -27,6 +27,7 @@ func (r *round) tryCall(choice string) (round, string) {
 		return round{}, ""
 	}
 	sim := *r
+	sim.nextSeat = (r.me + 1) % r.players
 	p := *r.p
 	sim.p = &p
 	p.HandTiles34 = slices.Clone(p.HandTiles34)

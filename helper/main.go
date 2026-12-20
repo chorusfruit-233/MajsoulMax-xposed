@@ -19,19 +19,20 @@ var pending search
 var serial int64
 
 type advice struct {
-	Heading string `json:"heading"`
-	Metric  string `json:"metric,omitempty"`
-	Context string `json:"context,omitempty"`
-	Counts  string `json:"counts,omitempty"`
-	Waits   string `json:"waits,omitempty"`
-	Other   string `json:"other,omitempty"`
-	Note    string `json:"note,omitempty"`
-	Defense string `json:"defense,omitempty"`
-	Idle    bool   `json:"idle,omitempty"`
-	Invalid bool   `json:"invalid,omitempty"`
-	Ticket  int64  `json:"ticket,omitempty"`
-	Depth   int    `json:"depth,omitempty"`
-	Samples int    `json:"samples,omitempty"`
+	Heading  string `json:"heading"`
+	Metric   string `json:"metric,omitempty"`
+	Context  string `json:"context,omitempty"`
+	Counts   string `json:"counts,omitempty"`
+	Waits    string `json:"waits,omitempty"`
+	Other    string `json:"other,omitempty"`
+	Note     string `json:"note,omitempty"`
+	Forecast string `json:"forecast,omitempty"`
+	Defense  string `json:"defense,omitempty"`
+	Idle     bool   `json:"idle,omitempty"`
+	Invalid  bool   `json:"invalid,omitempty"`
+	Ticket   int64  `json:"ticket,omitempty"`
+	Depth    int    `json:"depth,omitempty"`
+	Samples  int    `json:"samples,omitempty"`
 }
 
 func process(raw []byte) []byte { return consume(raw, false) }

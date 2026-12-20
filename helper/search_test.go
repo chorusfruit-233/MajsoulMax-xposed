@@ -171,12 +171,12 @@ func TestFlexibleHandBeatsHighestImmediateCount(t *testing.T) {
 func TestEndgameAndLockedRiichi(t *testing.T) {
 	var r round
 	a := start("12345678m246p568s", 0)
-	a.Left = 4
+	a.Left = new(4)
 	if got := step(t, &r, a); strings.Contains(got.Note, "两摸") {
 		t.Fatal(got)
 	}
 	a = start(waitingHand+"7z", 0)
-	a.Left = 3
+	a.Left = new(3)
 	if got := step(t, &r, a); strings.HasPrefix(got.Note, "立直估点") {
 		t.Fatal(got)
 	}

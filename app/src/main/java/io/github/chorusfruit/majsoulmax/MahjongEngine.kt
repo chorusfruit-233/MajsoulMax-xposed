@@ -23,6 +23,7 @@ internal data class Advice(
     val other: String = "",
     val note: String = "",
     val defense: String = "",
+    val forecast: String = "",
     val idle: Boolean = false,
     val invalid: Boolean = false,
     val ticket: Long = 0,
@@ -90,14 +91,17 @@ internal class SearchBudget(
                 if (bytes.isEmpty()) continue
                 val result = json.decodeFromString<Advice>(bytes.decodeToString())
                 val end = now()
-                if (end > deadline || result.depth <= (best?.depth ?: first.depth) ||
+                val previous = best ?: first
+                val wider = result.depth == previous.depth && result.samples > previous.samples
+                if (end > deadline || (result.depth <= previous.depth && !wider) ||
                     (result.ticket != 0L && result.ticket != ticket)) break
                 ticket = result.ticket
                 best = result
-                // Each new horizon extends the old paths and adds more paths.
-                // Avoid starting a layer unlikely to fit the remaining budget.
+                // Deeper steps can get cheaper as paths reach tenpai. Never
+                // stop those based on an expensive earlier layer. Once at
+                // the wall, estimate the cost of another equal-sized batch.
                 val elapsed = end - layerStart
-                if (deadline - end < elapsed + elapsed / 4) break
+                if (wider && deadline - end < elapsed + elapsed / 4) break
                 layerStart = end
             }
         } finally {

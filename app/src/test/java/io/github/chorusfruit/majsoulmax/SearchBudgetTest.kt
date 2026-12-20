@@ -25,22 +25,62 @@ class SearchBudgetTest {
                 if (calls % slicesPerLayer != 0) byteArrayOf() else {
                     val depth = 2 + calls / slicesPerLayer
                     json.encodeToString(first.copy(
-                        depth = depth, ticket = if (depth == 10) 0 else ticket,
+                        depth = depth, ticket = if (depth == 18) 0 else ticket,
                     )).toByteArray()
                 }
             }
         }, { clock })
         val result = budget.finish(first, 80_000_000L) { true }
         assertTrue(clock <= 80_000_000L)
-        assertTrue(released || result?.depth == 10)
+        assertTrue(released || result?.depth == 18)
         return result
     }
 
     @Test fun measuredSpeedControlsHorizon() {
-        assertEquals(10, device(1)?.depth)
+        assertEquals(18, device(1)?.depth)
+        assertEquals(15, device(3)?.depth)
         assertEquals(5, device(12)?.depth)
         assertEquals(3, device(22)?.depth)
         assertNull(device(41))
+    }
+
+    @Test fun widerWallBatchesReplaceOnlyCompleteResults() {
+        var clock = 0L
+        var call = 0
+        var released = false
+        val search = SearchBudget({ _, micros ->
+            if (micros == 0) {
+                released = true
+                null
+            } else {
+                clock += micros * 1000L
+                call++
+                if (call >= 3) byteArrayOf() else json.encodeToString(
+                    first.copy(depth = 17, samples = call * 64)
+                ).toByteArray()
+            }
+        }, { clock })
+        val result = checkNotNull(search.finish(first, 7_000_000L) { true })
+        assertEquals(17, result.depth)
+        assertEquals(128, result.samples)
+        assertEquals(0L, result.ticket)
+        assertTrue(released)
+    }
+
+    @Test fun newEventCancelsWhileIncreasingSamplesAtTheWall() {
+        var count = 0
+        var released = false
+        val search = SearchBudget({ _, micros ->
+            if (micros == 0) {
+                released = true
+                null
+            } else {
+                count++
+                json.encodeToString(first.copy(depth = 17, samples = count * 64)).toByteArray()
+            }
+        }, { 0L })
+        assertNull(search.finish(first, 80_000_000L) { count < 2 })
+        assertTrue(released)
     }
 
     @Test fun newEventCancelsNativeWorkBetweenSlices() {

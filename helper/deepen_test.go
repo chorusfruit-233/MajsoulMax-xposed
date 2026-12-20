@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 )
@@ -23,25 +24,24 @@ func TestCompletedHorizons(t *testing.T) {
 			t.Fatal(a)
 		}
 		t.Log(hand, a.Heading, time.Since(start))
-		for d := 3; d <= maxDepth; d++ {
-			for {
-				data := resume(a.Ticket, maxSlice)
-				if data == nil {
-					t.Fatal("lost job", a)
+		previousDepth, previousWidth := a.Depth, 0
+		for a.Ticket != 0 {
+			a = nextLayer(t, a.Ticket)
+			t.Log(a.Depth, a.Samples, a.Heading, a.Note, time.Since(start))
+			if previousDepth < 17 {
+				if a.Depth != previousDepth+1 || a.Samples > sampleBatch {
+					t.Fatal("should reach the wall before widening", a)
 				}
-				if len(data) == 0 {
-					continue
-				}
-				a = advice{}
-				if err := json.Unmarshal(data, &a); err != nil {
-					t.Fatal(err)
-				}
-				break
+			} else if a.Depth != 17 || a.Samples <= previousWidth {
+				t.Fatal("missing or repeated batch", a)
 			}
-			t.Log(d, a.Heading, a.Note, time.Since(start))
-			if a.Depth != d || a.Samples != widths[d] || (a.Ticket == 0) != (d == maxDepth) {
-				t.Fatal(a)
+			if (a.Depth == 17) != strings.Contains(a.Forecast, "至流局") {
+				t.Fatal("premature or missing wall indication", a)
 			}
+			previousDepth, previousWidth = a.Depth, a.Samples
+		}
+		if a.Depth != 17 || a.Samples != maxSamples {
+			t.Fatal(a)
 		}
 	}
 }
@@ -99,7 +99,7 @@ func TestInterruptedJobAndQueuedEvents(t *testing.T) {
 
 func TestHorizonLimitedByWallAndLegalChoices(t *testing.T) {
 	defer process([]byte(`{"name":"reset"}`))
-	for _, left := range []int{0, 7, 8, 11, 12, 15, 16, 20} {
+	for _, left := range []int{0, 1, 3, 4, 7, 8, 11, 12, 15, 16, 20, 40, 43, 44, 60, 64, 68, 69} {
 		ev := start("12345678m246p568s", 0)
 		data, _ := json.Marshal(ev)
 		consume(data, true)
@@ -164,7 +164,7 @@ func TestSampleLegalityAndIsolation(t *testing.T) {
 		if got.Depth != 3 {
 			t.Fatal(got)
 		}
-		for i := 0; i < widths[3]; i++ {
+		for i := 0; i < got.Samples; i++ {
 			p := &pending.paths[i]
 			remain := pending.unseen
 			for j, tile := range p.order[:pending.limit] {
@@ -206,7 +206,7 @@ func TestSampleLegalityAndIsolation(t *testing.T) {
 func TestThreePlayerDeckAndCommonSafe(t *testing.T) {
 	ev := start("19m124568p379s123z", 0)
 	ev.Players = 3
-	ev.Left = 12
+	ev.Left = new(12)
 	var r round
 	if !r.start(ev) {
 		t.Fatal("start")
@@ -290,7 +290,7 @@ func TestDeeperSearchCanChangeDiscard(t *testing.T) {
 	for a.Ticket != 0 {
 		a = nextLayer(t, a.Ticket)
 	}
-	if a.Depth != maxDepth || a.Heading != "打 西风" || a.Counts != "7 种 · 21 枚" {
+	if a.Depth != 17 || a.Heading != "打 西风" || a.Counts != "7 种 · 21 枚" {
 		t.Fatal(a)
 	}
 }

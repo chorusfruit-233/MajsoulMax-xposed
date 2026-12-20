@@ -8,7 +8,7 @@ import (
 // One trajectory shares its draws across all competing first discards.
 // Only the draw currently being played is visible to the discard policy.
 type trajectory struct {
-	order  [maxDepth]uint8
+	order  [34 * 4]uint8 // one physical set, never more than the unseen pool
 	left   [34]uint8
 	played int
 	hands  [maxChoices]position
@@ -17,13 +17,13 @@ type trajectory struct {
 type position struct {
 	tiles                  [34]uint8
 	red                    [3]uint8
-	river                  uint64
+	river, waits           uint64
+	won                    bool
 	shanten, live, utility int
 }
 
 func (s *search) startPath(i int, p *trajectory) {
-	*p = trajectory{hands: s.initial, left: s.unseen}
-	deck := s.deck
+	*p = trajectory{hands: s.initial, left: s.unseen, order: s.deck}
 	// A low-discrepancy first index stratifies every power-of-two prefix.
 	// Later draws use a seeded partial shuffle without replacement.
 	rng := rand.New(rand.NewPCG(0x6155, uint64(i)))
@@ -33,8 +33,7 @@ func (s *search) startPath(i int, p *trajectory) {
 		if j > 0 {
 			at = j + rng.IntN(s.total-j)
 		}
-		p.order[j] = deck[at]
-		deck[at] = deck[j]
+		p.order[j], p.order[at] = p.order[at], p.order[j]
 	}
 }
 
@@ -44,7 +43,16 @@ func (s *search) advancePath(p *trajectory) {
 	p.played++
 	for i := 0; i < s.n; i++ {
 		h := &p.hands[i]
-		if h.shanten > 0 {
+		switch {
+		case h.won:
+			continue
+		case h.shanten == 0:
+			// Lock the legal waits at tenpai. Furiten still allows tsumo.
+			if h.waits&(1<<t) != 0 {
+				h.won = true
+				h.utility += progressWeight(p.played)
+			}
+		default:
 			h.play(s, t, &p.left, p.played)
 		}
 	}
@@ -82,10 +90,15 @@ func (h *position) openWaits(s *search, mask uint64, z int, left *[34]uint8) uin
 	return yakuMask(p, mask)
 }
 
+// Earlier progress is worth more, independent of the final horizon.
+func progressWeight(turn int) int {
+	return max(50, 130-3*turn)
+}
+
 // For every simulated draw, consider all distinct discards. Factor out
 // the three suits unaffected by each discard. The root has already
 // enforced the game's one-turn restrictions. Later turns may use those
-// tiles again. Terminal states stop at a live tenpai, not a claimed win.
+// tiles again. Keep the chosen wait for all subsequent self-draws.
 func (h *position) play(s *search, draw int, left *[34]uint8, turn int) {
 	h.tiles[draw]++
 	var tiles [34]int
@@ -98,6 +111,7 @@ func (h *position) play(s *search, draw int, left *[34]uint8, turn int) {
 	last := join(&p[2], &p[3], all.melds)
 	bestZ, bestDist, bestLive, bestValue := draw, 99, 0, -1
 	var bestFuriten bool
+	var bestWaits uint64
 	for suit := range 4 {
 		if all.code[suit] == 0 {
 			continue
@@ -123,7 +137,9 @@ func (h *position) play(s *search, draw int, left *[34]uint8, turn int) {
 				mask = h.openWaits(s, mask, z, left)
 			}
 			live := liveCopies(mask, left)
-			if dist == 0 && live == 0 {
+			// On our last draw formal tenpai can still count at an
+			// exhaustive draw, even without a yaku or a live winning tile.
+			if dist == 0 && live == 0 && turn < s.limit {
 				continue
 			}
 			lost := s.dora[z]
@@ -136,7 +152,7 @@ func (h *position) play(s *search, draw int, left *[34]uint8, turn int) {
 			}
 			if dist < bestDist || value > bestValue || value == bestValue && s.table.releasePriority(z) > s.table.releasePriority(bestZ) {
 				bestZ, bestDist, bestLive, bestValue = z, dist, live, value
-				bestFuriten = furiten
+				bestFuriten, bestWaits = furiten, mask
 			}
 		}
 	}
@@ -146,8 +162,9 @@ func (h *position) play(s *search, draw int, left *[34]uint8, turn int) {
 	if bestDist == 99 {
 		return
 	}
-	h.utility += (h.shanten-bestDist)*(100+3*(maxDepth-turn)) - 7*loss
+	h.utility += (h.shanten-bestDist)*progressWeight(turn) - 7*loss
 	if bestDist == 0 {
+		h.waits = bestWaits
 		bonus := min(50, 5*bestLive)
 		if bestFuriten {
 			bonus /= 2

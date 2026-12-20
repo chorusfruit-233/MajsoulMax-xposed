@@ -7,29 +7,26 @@ import (
 )
 
 const (
-	maxDepth   = 10
-	maxChoices = 4
-	maxSlice   = 2 * time.Millisecond
+	sampleBatch = 64
+	maxSamples  = 512
+	maxChoices  = 4
+	maxSlice    = 2 * time.Millisecond
 )
 
-// More distant horizons get more samples. Preserve the prefix already
-// played at the previous depth and extend only the missing turns.
-var widths = [maxDepth + 1]int{3: 32, 4: 48, 5: 80, 6: 128, 7: 192, 8: 256, 9: 384, 10: 512}
-
 type search struct {
-	ticket          int64
-	context         string
-	table           *round
-	risk            danger
-	choices         [maxChoices]candidate
-	initial         [maxChoices]position
-	unseen          [34]uint8
-	deck            [136]uint8
-	dora            [34]int
-	open            bool
-	n, total, limit int
-	depth, cursor   int
-	paths           []trajectory
+	ticket               int64
+	context              string
+	table                *round
+	risk                 danger
+	choices              [maxChoices]candidate
+	initial              [maxChoices]position
+	unseen               [34]uint8
+	deck                 [136]uint8
+	dora                 [34]int
+	open                 bool
+	n, total, limit      int
+	depth, cursor, width int
+	paths                []trajectory
 }
 
 func (s *search) reset() {
@@ -44,10 +41,7 @@ func (s *search) prepare(r *round, d danger, options []candidate) {
 	if best.shanten <= 0 || r.p.IsRiichi || d.fold || len(r.calls) > 0 || !best.viable() {
 		return
 	}
-	limit := maxDepth
-	if r.wallKnown {
-		limit = min(limit, r.p.LeftDrawTilesCount/r.players)
-	}
+	limit := r.remainingDraws()
 	total := 0
 	for _, n := range r.p.LeftTiles34 {
 		total += n
@@ -56,7 +50,7 @@ func (s *search) prepare(r *round, d danger, options []candidate) {
 	if limit < 3 {
 		return
 	}
-	s.table, s.risk, s.limit, s.depth = r, d, limit, 3
+	s.table, s.risk, s.limit, s.depth, s.width = r, d, limit, 3, sampleBatch/2
 	s.open = r.p.IsNaki()
 	var root position
 	for t, n := range r.p.HandTiles34 {
@@ -119,7 +113,7 @@ func (s *search) step() bool {
 	i := s.cursor
 	if i == len(s.paths) {
 		if cap(s.paths) == 0 {
-			s.paths = make([]trajectory, 0, widths[maxDepth])
+			s.paths = make([]trajectory, 0, maxSamples)
 		}
 		s.paths = s.paths[:i+1]
 		s.startPath(i, &s.paths[i])
@@ -129,55 +123,90 @@ func (s *search) step() bool {
 	if p.played == s.depth {
 		s.cursor++
 	}
-	return s.cursor == widths[s.depth]
+	return s.cursor == s.width
+}
+
+// First extend a small, paired set of trajectories to the wall. Only
+// then widen the completed forecast, without replaying earlier paths.
+func (s *search) nextLayer() bool {
+	if s.depth < s.limit {
+		s.depth++
+		s.cursor = 0
+		s.width = sampleBatch
+		return true
+	}
+	if s.width == maxSamples {
+		return false
+	}
+	s.width = min(maxSamples, 2*s.width, s.width+sampleBatch)
+	return true
+}
+
+// Score differences on the exact same draws. Comparing only against
+// the original favorite can let noise decide between two challengers.
+type pairedScores struct {
+	sum, squares int64
+}
+
+func (p *pairedScores) add(diff int) {
+	d := int64(diff)
+	p.sum += d
+	p.squares += d * d
+}
+
+func (p pairedScores) favors(challenger, leader candidate, n float64) bool {
+	mean := float64(p.sum) / n
+	stderr := math.Sqrt(max(0, float64(p.squares)/n-mean*mean) / (n - 1))
+	gap := (leader.score - challenger.score) / max(1, leader.score)
+	return mean > 2*stderr+45*gap
 }
 
 func (s *search) result() advice {
-	// Pair differences on the same draws to reduce sampling noise. Require
-	// a margin over both the two-draw ranking (including current risk) and
-	// the estimated standard error before changing the first discard.
-	var gain, delta, squares [maxChoices]int
-	var ready [maxChoices]int
+	var scores [maxChoices][maxChoices]pairedScores
+	var gain, ready, won [maxChoices]int
 	for j := range s.cursor {
 		p := &s.paths[j]
-		baseline := 0
+		var values [maxChoices]int
 		for i := range s.n {
 			h := &p.hands[i]
 			value := h.utility
 			if h.shanten == 0 {
 				ready[i]++
-			} else {
+				if h.won {
+					won[i]++
+				}
+			} else if s.depth < s.limit {
+				// On the last draw there is no future improvement to credit.
 				value += min(45, 100*h.live/max(1, s.total-s.depth))
 			}
-			if i == 0 {
-				baseline = value
+			values[i] = value
+			for k := range i {
+				scores[i][k].add(value - values[k])
 			}
-			diff := value - baseline
-			delta[i] += diff
-			squares[i] += diff * diff
 			gain[i] += s.initial[i].shanten - h.shanten
 		}
 	}
 	best := 0
-	margin := 0.0
 	n := float64(s.cursor)
 	choices := s.choices
 	for i := 1; i < s.n; i++ {
-		mean := float64(delta[i]) / n
-		stderr := math.Sqrt(max(0, float64(squares[i])/n-mean*mean) / (n - 1))
-		gap := (choices[0].score - choices[i].score) / max(1, choices[0].score)
-		edge := mean - 2*stderr - 45*gap
-		if edge > margin {
-			best, margin = i, edge
+		if scores[i][0].favors(choices[i], choices[0], n) &&
+			(best == 0 || scores[i][best].favors(choices[i], choices[best], n)) {
+			best = i
 		}
 	}
 	choices[0], choices[best] = choices[best], choices[0]
 	a := s.table.describe(advice{Context: s.context}, s.risk, choices[:s.n])
 	a.Depth, a.Samples = s.depth, s.cursor
 	if ready[best] > 0 {
-		a.Note = fmt.Sprintf("%d 摸内听牌约 %.0f%% · %d 组", s.depth, 100*float64(ready[best])/n, s.cursor)
+		a.Note = fmt.Sprintf("%d 摸内听牌约 %.0f%% · 自摸约 %.0f%%", s.depth, 100*float64(ready[best])/n, 100*float64(won[best])/n)
 	} else {
 		a.Note = fmt.Sprintf("%d 摸推演 · 平均降 %.1f 向听", s.depth, float64(gain[best])/n)
+	}
+	if s.depth == s.limit {
+		a.Forecast = fmt.Sprintf("已推演至流局 · %d 组", s.cursor)
+	} else {
+		a.Forecast = fmt.Sprintf("预计还可摸 %d 次 · %d 组", s.limit, s.cursor)
 	}
 	return a
 }
@@ -204,12 +233,10 @@ func resume(ticket int64, budget time.Duration) (out []byte) {
 	for time.Now().Before(deadline) {
 		if pending.step() {
 			result := pending.result()
-			if pending.depth >= pending.limit {
-				pending.reset()
-			} else {
+			if pending.nextLayer() {
 				result.Ticket = ticket
-				pending.depth++
-				pending.cursor = 0
+			} else {
+				pending.reset()
 			}
 			return marshal(result)
 		}

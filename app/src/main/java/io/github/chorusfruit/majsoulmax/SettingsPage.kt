@@ -25,7 +25,7 @@ internal fun GamePage(app: MaxApp) {
         Toggle("麻将助手悬浮窗", s.panelSwitch, "切牌建议综合进张、打点和立直风险。") {
             settings(s.copy(panelSwitch = it))
         }
-        Caption("先显示切牌建议，再根据本机速度推演至多 10 摸。新牌到来时立即切换。保存后重启游戏，拖动标题移动面板，轻点收起或展开。",
+        Caption("先显示切牌建议，再按本机速度逐摸推演，算力充足时可算至流局。新牌到来时优先处理。保存后重启游戏，拖动标题移动面板，轻点收起或展开。",
             Modifier.padding(bottom = 10.dp))
         DividerLine()
         Practice()

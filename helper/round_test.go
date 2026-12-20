@@ -11,7 +11,7 @@ import (
 )
 
 func start(hand string, seat int) action {
-	a := action{Name: "start", Self: &seat, Players: 4, Left: 69}
+	a := action{Name: "start", Self: &seat, Players: 4, Left: new(69)}
 	var group string
 	for _, ch := range hand {
 		if ch >= '0' && ch <= '9' {
@@ -75,7 +75,7 @@ func TestVisibleTilesRiichiAndRoundBoundary(t *testing.T) {
 	if !strings.Contains(got.Defense, "现物 二万") || got.Counts != "2 种 · 5 枚" {
 		t.Fatal(got)
 	}
-	got = step(t, &r, action{Name: "draw", Seat: 1, Tile: "7z", Left: 66})
+	got = step(t, &r, action{Name: "draw", Seat: 1, Tile: "7z", Left: new(66)})
 	if got.Heading != "打 红中" || got.Metric != "听牌" || got.Defense == "" {
 		t.Fatal(got)
 	}

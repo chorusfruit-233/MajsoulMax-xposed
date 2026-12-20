@@ -38,12 +38,12 @@ return function(M, emit, json)
         if kind == "start" then
             row.players = players and players > 0 and players or #(msg.scores or {})
             row.self, row.dealer, row.wind = me, msg.ju or 0, msg.chang or 0
-            row.tiles, row.left = M.list(msg.tiles), msg.left_tile_count
+            row.tiles, row.left = M.list(msg.tiles), M.optional(msg, "left_tile_count")
         else
             row.seat = msg.seat or 0
             if kind == "reach" then return row end
             if kind == "draw" then
-                row.left = msg.left_tile_count
+                row.left = M.optional(msg, "left_tile_count")
                 if not me or me == row.seat then row.tile = msg.tile end
             elseif kind == "discard" then
                 row.tile, row.riichi = msg.tile, msg.is_liqi or msg.is_wliqi or false

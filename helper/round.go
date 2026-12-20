@@ -11,15 +11,16 @@ import (
 // Only fields projected by panel.lua are consumed here. Seats are relative
 // to the table, never account numbers.
 type action struct {
-	Name                                    string
-	Hand                                    string
-	Players, Dealer, Wind, Seat, Mode, Left int
-	Self, Reach                             *int
-	Tile                                    string
-	Tiles, Doras, Forbidden, Calls          []string
-	Froms                                   []int
-	Riichi, Furiten, Ron, Tsumo             bool
-	Actions                                 []action
+	Name                              string
+	Hand                              string
+	Players, Dealer, Wind, Seat, Mode int
+	Left                              *int // zero is the last draw, nil means the count was omitted
+	Self, Reach                       *int
+	Tile                              string
+	Tiles, Doras, Forbidden, Calls    []string
+	Froms                             []int
+	Riichi, Furiten, Ron, Tsumo       bool
+	Actions                           []action
 }
 
 type opponent struct {
@@ -32,6 +33,7 @@ type round struct {
 	firstDeadline       time.Time // only set on a live analysis snapshot
 	p                   *model.PlayerInfo
 	me, players, dealer int
+	nextSeat            int // seat drawing the next tile, including a replacement draw
 	rivals              [4]opponent
 	red                 [3]int // concealed only, unlike model.PlayerInfo.NumRedFives
 	indicators          []int
@@ -115,8 +117,8 @@ func (r *round) start(a action) bool {
 	r.players, r.dealer, r.me = a.Players, a.Dealer, -1
 	r.p = model.NewSimplePlayerInfo(make([]int, 34), nil)
 	r.p.RoundWindTile = 27 + a.Wind
-	r.p.LeftDrawTilesCount = a.Left
-	r.wallKnown = r.wallKnown || a.Left > 0
+	r.nextSeat = (r.dealer + 1) % r.players
+	r.setWall(a.Left, openingWall(r.players))
 	if r.players == 3 {
 		for t := 1; t < 8; t++ {
 			r.p.LeftTiles34[t] = 0
@@ -137,6 +139,49 @@ func (r *round) start(a action) bool {
 	}
 	r.tsumo, r.furiten = a.Tsumo, a.Furiten
 	return r.doras(a.Doras)
+}
+
+// Subtract the dead wall, the starting hands and the dealer's first draw.
+// Use this only for practice or when the client omits the opening count.
+func openingWall(players int) int {
+	tiles := 136
+	if players == 3 {
+		tiles -= 7 * 4
+	}
+	return tiles - 14 - 13*players - 1
+}
+
+func (r *round) setWall(reported *int, fallback int) {
+	left := fallback
+	if reported != nil {
+		left = *reported
+	}
+	r.p.LeftDrawTilesCount = max(0, min(left, openingWall(r.players)))
+	r.wallKnown = true
+}
+
+// Count draws including our own next draw. Until we know the local seat,
+// only complete rotations can be guaranteed.
+func (r *round) drawDistance() int {
+	if r.me < 0 {
+		return r.players
+	}
+	return 1 + (r.me-r.nextSeat+r.players)%r.players
+}
+
+func (r *round) remainingDraws() int {
+	if r.players != 3 && r.players != 4 {
+		return 0
+	}
+	left := r.p.LeftDrawTilesCount
+	if !r.wallKnown {
+		left = openingWall(r.players)
+	}
+	after := left - r.drawDistance()
+	if after < 0 {
+		return 0
+	}
+	return 1 + after/r.players
 }
 
 func (r *round) identify(seat *int) bool {
@@ -240,13 +285,18 @@ func (r *round) advance(a action) bool {
 	if a.Name == "reach" {
 		return r.markReady(a.Seat)
 	}
+	// Riichi announcements above leave the turn order unchanged. After a
+	// chi/pon, play continues from the caller. Kan and North draw again.
+	r.nextSeat = (a.Seat + 1) % r.players
+	if a.Name == "kan" || a.Name == "north" || a.Name == "meld" && a.Mode == 2 {
+		r.nextSeat = a.Seat
+	}
 	r.forbidden = [34]bool{}
 	r.furiten = a.Furiten
 	mine := a.Seat == r.me
 	switch a.Name {
 	case "draw":
-		r.p.LeftDrawTilesCount = a.Left
-		r.wallKnown = r.wallKnown || a.Left > 0
+		r.setWall(a.Left, r.p.LeftDrawTilesCount-1)
 		// In standard live games only our own draw includes a tile. This
 		// also recovers the seat on reconnect if the login was missed.
 		if r.me < 0 && a.Tile != "" {

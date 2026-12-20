@@ -97,8 +97,8 @@ func practiceWith(hand string, plan *search) advice {
 		return bad
 	}
 	p.IsParent = true
-	p.LeftDrawTilesCount = 69
-	r := round{p: p, players: 4}
+	r := round{p: p, players: 4, nextSeat: 1}
+	r.setWall(nil, openingWall(r.players))
 	copy(r.red[:], reds)
 	a := r.analyzeWith(plan)
 	a.Context = "东家"
@@ -225,6 +225,9 @@ func (r *round) analyzeWith(plan *search) advice {
 	a = r.describe(a, d, options)
 	if plan != nil {
 		plan.prepare(r, d, options)
+		if plan.limit == 0 && !d.fold && len(r.calls) == 0 {
+			r.shortForecast(&a, options[0])
+		}
 	}
 	return a
 }
@@ -302,4 +305,31 @@ func (r *round) describe(a advice, d danger, options []candidate) advice {
 	}
 	a.Defense = d.describe(r)
 	return a
+}
+
+// Fixed waits require no sampling, even for a long wall. A completed
+// two-draw enumeration already reaches the end of a short wall.
+func (r *round) shortForecast(a *advice, best candidate) {
+	total := util.CountOfTiles34(r.p.LeftTiles34)
+	draws := min(r.remainingDraws(), total)
+	switch {
+	case draws == 0:
+		a.Depth = 0
+		a.Forecast = "已无后续自摸"
+	case best.shanten == 0 && best.viable():
+		miss := 1.0
+		for i := range draws {
+			miss *= float64(max(0, total-best.count-i)) / float64(total-i)
+		}
+		a.Depth = draws
+		a.Forecast = fmt.Sprintf("保持待牌 · %d 摸内自摸约 %.0f%%", draws, 100*(1-miss))
+	case draws == 1 && best.shanten > 0 && best.viable():
+		label := "改善"
+		if best.shanten == 1 {
+			label = "听牌"
+		}
+		a.Forecast = fmt.Sprintf("最后一摸%s约 %.0f%%", label, 100*float64(best.count)/float64(total))
+	case draws == 2 && a.Depth == 2:
+		a.Forecast = "剩余两摸已全部枚举"
+	}
 }

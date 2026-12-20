@@ -148,7 +148,9 @@ class FloatingPanelTest {
         val deadline = System.nanoTime() + 5_000_000_000L
         assertNull(MahjongEngine.refine(stale, deadline) { true })
         val final = checkNotNull(MahjongEngine.refine(first, deadline) { true })
-        assertEquals(10, final.depth)
+        assertEquals(17, final.depth)
+        assertEquals("已推演至流局 · 512 组", final.forecast)
+        assertTrue(final.note.contains("自摸约"))
         assertEquals(512, final.samples)
         assertEquals(0L, final.ticket)
         val panel = FloatingPanel(preview = true)
@@ -159,6 +161,7 @@ class FloatingPanelTest {
             panel.show(final, preserveScroll = true)
             assertNull(text(first.note))
             assertNotNull(text(final.note))
+            assertNotNull(text(final.forecast))
             assertNotNull(text(final.heading)!!.compoundDrawables[0])
             panel.detach()
         }
@@ -179,6 +182,22 @@ class FloatingPanelTest {
             control("关闭面板").performClick()
             assertNull(text("打 八索"))
         }
+    }
+
+    @Test fun nextSeatCanDrawEighteenTimesIncludingTheLastTile() {
+        assumeTrue(System.getProperty("os.name") == "Linux")
+        ready()
+        val start = """{"name":"start","self":1,"players":4,"dealer":0,"left":69,
+            "tiles":["1m","2m","3m","4m","5m","6m","7m","8m","2p","4p","6p","5s","6s"]}"""
+        val first = MahjongEngine.read(start.toByteArray())
+        val result = checkNotNull(MahjongEngine.refine(first, System.nanoTime() + 5_000_000_000L) { true })
+        assertEquals(18, result.depth)
+        assertEquals("已推演至流局 · 512 组", result.forecast)
+        val last = MahjongEngine.read("""{"name":"draw","seat":1,"tile":"8s","left":0}""".toByteArray())
+        assertEquals("已无后续自摸", last.forecast)
+        assertEquals(0, last.depth)
+        assertEquals(0L, last.ticket)
+        MahjongEngine.read("""{"name":"end"}""".toByteArray())
     }
 
     @Test fun newerRoundWinsAgainstQueuedSearch() {
