@@ -126,6 +126,73 @@ roundtrip("ActionDealTile", function(m) m.tile = "1s" end)
 assert(received[old+1].sync_game_actions[1].data.tile == "1s")
 roundtrip("ActionChiPengGang", function(m) m.liqi.seat = 2 end)
 assert(received[old+2].liqi.seat == 2 and received[old+3].seat == 2)
+
+-- Each serialization must produce exactly one local update. Reading the
+-- serialized request back should yield the original, unmodified choice.
+local function choiceTest(name, setup, check)
+    local before = #choices
+    local request = roundtrip(name, setup)
+    assert(#choices == before + 1, name .. " must save once")
+    assert(check(choices[#choices], request), name .. " lost data")
+end
+
+local function empty() end
+choiceTest("ReqChangeCharacterSkin", function(m)
+    m.character_id, m.skin = 200001, 400101
+end, function(s, m) return s.charSkin["200001"] == 400101 and m.skin == 400101 end)
+choiceTest("ReqSetHiddenCharacter", function(m) m.chara_list:append(200001) end,
+    function(s, m) return s.hiddenCharacters[1] == 200001 and m.chara_list[1] == 200001 end)
+assert(roundtrip("ResSetHiddenCharacter", empty).hidden_characters[1] == 200001)
+choiceTest("ReqUpdateCharacterSort", function(m)
+    m.sort:append(200002)
+    m.hidden_characters:append(200003)
+end, function(s, m)
+    return s.starCharacter[1] == 200002 and s.hiddenCharacters[1] == 200003 and m.sort[1] == 200002
+end)
+choiceTest("ReqUseTitle", function(m) m.title = config.catalog.title[1] end,
+    function(s, m) return s.title == config.catalog.title[1] and m.title == s.title end)
+choiceTest("ReqSetLoadingImage", function(m) m.images:append(config.catalog.loading_image[1]) end,
+    function(s, m) return s.loadingBg[1] == config.catalog.loading_image[1] and m.images[1] == s.loadingBg[1] end)
+choiceTest("ReqRandomCharacter", function(m)
+    m.enabled = true
+    local pair = m.pool:add()
+    pair.character_id, pair.skin_id = 200002, 400201
+end, function(s, m)
+    return s.randomCharSwitch and s.randomCharPool[1][2] == 400201 and m.pool[1].skin_id == 400201
+end)
+assert(#choices == 9)
+
+local pool = roundtrip("ResRandomCharacter", empty)
+assert(pool.enabled and pool.pool[1].character_id == 200002 and pool.pool[1].skin_id == 400201)
+assert(#roundtrip("ResTitleList", empty).title_list == #config.catalog.title)
+local me = roundtrip("ResAccountInfo", function(m) m.account.account_id = 123 end).account
+assert(me.nickname == "local" and me.title == config.catalog.title[1])
+assert(me.loading_image[1] == config.catalog.loading_image[1])
+local bag = roundtrip("ResBagInfo", function(m) m.bag.items:add().item_id = 1 end)
+assert(#bag.bag.items >= #config.catalog.item)
+local settings = roundtrip("ResServerSettings", function(m) m.settings.nickname_setting.enable = 1 end)
+assert(settings.settings.nickname_setting.enable == 0)
+local changed = roundtrip("ResCharacterInfo", empty)
+assert(changed.character_sort[1] == 200002 and changed.hidden_characters[1] == 200003)
+
+local function event(name, setup)
+    local before = #received
+    roundtrip(name, setup or empty)
+    assert(#received == before + 1, "unexpected event count for " .. name)
+    return received[before + 1]
+end
+assert(event("ResFriendList", function(m) m.friend_count = 3 end).friend_count == 3)
+assert(event("ResGameRecordList", function(m) m.total_count = 8 end).total_count == 8)
+assert(event("NotifyPlayerLoadGameReady", function(m) m.ready_id_list:append(123) end).ready_id_list[1] == 123)
+for _, name in ipairs(config.config.settings.sendAction) do
+    -- ActionLiqi is nested in the ActionChiPengGang fixture above.
+    if name ~= "ActionLiqi" then
+        local data = event(name)
+        if name == "ActionNewRound" then assert(#data.md5 == 32) end
+    end
+end
+
 local types = 0
 for _ in pairs(classes) do types = types + 1 end
-print("ToLua protobuf-lua integration OK", types, "types", #c.characters, "characters", #c.skins, "skins")
+print("ToLua protobuf-lua integration OK", types, "types", #c.characters, "characters", #c.skins, "skins",
+      #choices, "choices", #received, "helper events", #records, "replay")
