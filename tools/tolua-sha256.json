@@ -1,0 +1,13 @@
+{
+    "pb.c": "d1755c0604bdcff0e75e0ff8d6bbef99123e2d2494a08ca3e7e79475d8531592",
+    "protobuf/containers.lua": "46ed4e4f3dc1d1d37676bd330e0f13af49869058f360d155c95cd132f4a9ed7d",
+    "protobuf/decoder.lua": "ec0cc255c0133daaedfe9e49929284dc686b8ca7f25054adb58025ceca74bdf2",
+    "protobuf/descriptor.lua": "d313b7ba1a1080f3b00eaa1e5bb0c5a0dfc4153a1af29d46af3a37077eeb44ab",
+    "protobuf/encoder.lua": "f69d17c7bce08aef077eb72245e605a55d58004d7306edc60d069cac96cf3c94",
+    "protobuf/listener.lua": "5f2b03ad3b08e615065858265ae6273120eae612497413f6fb35f2fe0e5a3270",
+    "protobuf/protobuf.lua": "1d2b27fc4129355282ee7b4706801be97cb1b2cf336cbde1b7c1078e8956f28f",
+    "protobuf/text_format.lua": "1f68f619968d1f9bc81bff3c789945565601d19c07c20a7898d2f79a63e8099d",
+    "protobuf/type_checkers.lua": "9c704365d50e485094fc5f39d68bcf65a4f7ad39643cf9b4c923a9226634111c",
+    "protobuf/wire_format.lua": "5dd0dc769fa7305ca452a0e70902739592ab6733b39c685d89bc9b74626b82ae",
+    "liqi.desc": "d48c742741262cfcfdc46429dda20a92cc769827af58038c08029e5ef7b09bcf"
+}

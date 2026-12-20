@@ -1,1 +1,4 @@
-liqi_config/liqi.desc binary
+gradlew text eol=lf
+*.bat text eol=crlf
+*.jar binary
+*.lua text eol=lf

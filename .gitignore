@@ -4,3 +4,15 @@
 .DS_Store
 .aider*
 .env
+
+# Android
+.gradle/
+.kotlin/
+.idea/
+*.iml
+local.properties
+**/build/
+**/.cxx/
+*.jks
+*.keystore
+__pycache__/

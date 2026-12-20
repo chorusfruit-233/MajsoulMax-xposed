@@ -1,0 +1,20 @@
+#pragma once
+constexpr char kBundle[] = R"maxlua(
+local json = (function()
+@JSON@
+end)()
+local model = (function()
+@MODEL@
+end)()
+local appearance = (function()
+@APPEARANCE@
+end)()
+local events = (function()
+@EVENTS@
+end)()
+local adapter = (function()
+@ADAPTER@
+end)()
+local snapshot, emit = ...
+return adapter(json.decode(snapshot), emit, json, model, appearance, events)
+)maxlua";

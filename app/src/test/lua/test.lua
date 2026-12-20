@@ -1,0 +1,235 @@
+-- Run from the repository root with Lua 5.1.
+local dir = "app/src/main/lua/"
+local json = dofile(dir.."vendor/json.lua")
+local M = dofile(dir.."model.lua")
+local appearance = dofile(dir.."appearance.lua")
+local events = dofile(dir.."events.lua")
+local adapter = dofile(dir.."adapter.lua")
+local n = 0
+local function test(name, fn)
+    fn()
+    n = n + 1
+    print("ok "..n.." - "..name)
+end
+
+local function fixture()
+    local function read(file)
+        local f = assert(io.open("app/src/main/assets/"..file))
+        local value = json.decode(f:read("*a"))
+        f:close()
+        return value
+    end
+    local p, s = read("settings.mod.json"), read("settings.json")
+    p.mainChar, p.charSkin, p.nickname = 200001, {}, "风"
+    p.title, p.loadingBg, p.emojiSwitch = 600001, {260101}, true
+    p.viewsPresets[1] = {{slot=5, type=1, item_id=0, item_id_list={305001,305002}}}
+    s.showRecords, s.rememberChoices = true, true
+    return {config={settings=s, profile=p}, catalog={
+        character={200001,20000125}, skin={400101,400102,40012501,40012502},
+        title={600001}, item={305001,305002}, loading_image={260101,305002},
+        emoji={["200001"]={10,11}}, endings={300001}}}
+end
+
+local function sink()
+    local data = {{},{},{},{}}
+    return data, function(kind, text)
+        data[kind][#data[kind]+1] = text
+    end
+end
+
+local function draw(s, emit)
+    return appearance(s, M, emit, json, function(size) return size end)
+end
+
+test("login is a local projection and does not change another player", function()
+    local s = fixture()
+    local routes = draw(s)
+    local msg = {account_id=4711, account={nickname="orig", gold=99}, access_token="opaque"}
+    routes.ResLogin(msg)
+    assert(msg.account.nickname=="风" and msg.account.avatar_id==400101 and msg.account.gold==99)
+    assert(msg.access_token=="opaque" and msg.account.loading_image[1]==260101)
+    local other = {account={account_id=4712,nickname="untouched"}}
+    routes.ResAccountInfo(other)
+    assert(other.account.nickname=="untouched" and not other.account.avatar_id)
+end)
+
+test("combined login restores wardrobe, voices, endings, bag and presets", function()
+    local s = fixture()
+    local routes = draw(s)
+    local info = {character_info={}, bag_info={bag={items={{item_id=305001,stack=4}}}},
+        server_setting={settings={nickname_setting={enable=1,nicknames={"sample"}}}}}
+    routes.ResFetchInfo(info)
+    routes.ResFetchInfo(info)
+    local c = info.character_info
+    assert(#c.characters==2 and c.characters[1].extra_emoji[2]==11 and c.characters[2].skin==40012501)
+    assert(#c.skins==4 and c.characters[2].level==5 and c.characters[1].is_upgraded)
+    assert(c.finished_endings[1]==300001 and c.rewarded_endings[1]==300001)
+    assert(#info.all_common_views.views==10 and info.title_list.title_list[1]==600001)
+    assert(info.server_setting.settings.nickname_setting.enable==0 and #info.server_setting.settings.nickname_setting.nicknames==0)
+    assert(#info.bag_info.bag.items==3 and info.bag_info.bag.items[1].stack==4)
+end)
+
+test("game rolls keep avatar, character and frame consistent", function()
+    local s = fixture()
+    local p = s.config.profile
+    p.randomCharSwitch, p.randomCharPool = true, {{20000125,40012502}}
+    local routes = draw(s)
+    routes.ResLogin({account_id=1})
+    local me, other = {account_id=1,character={}}, {account_id=58720256, nickname="a",character={level=2}}
+    local game = {players={me,other}, game_config={mode={detail_rule={}},meta={mode_id=15}}}
+    routes.ResAuthGame(game)
+    assert(me.avatar_id==40012502 and me.character.skin==me.avatar_id and me.character.charid==20000125)
+    assert(me.avatar_frame==305002 and me.views[1].item_id==me.avatar_frame)
+    assert(p.viewsPresets[1][1].item_id==0 and me.nickname=="[CN]风")
+    assert(other.nickname=="[JP]a" and other.character.level==2)
+    assert(game.game_config.mode.detail_rule.bianjietishi and game.game_config.meta.mode_id==11)
+    routes.NotifyRoomPlayerUpdate({player_list={me,other},robots={{account_id=0,nickname="robot"}}})
+    assert(other.nickname=="[JP]a")
+    assert(M.zone(13*8388608,"a")=="[EN]a" and M.zone(16*8388608,"a")=="[??]a")
+end)
+
+test("merge account deltas without dropping unrelated updates", function()
+    local routes = draw(fixture())
+    local update = {character={characters={{charid=200001,level=1}}},main_character={}, numerical={gold=55}}
+    routes.NotifyAccountUpdate({update=update})
+    assert(update.character.characters[1].level==5 and update.numerical.gold==55)
+    assert(update.main_character.skin_id==400101)
+    local result = {main_character={add=5,level=3}}
+    routes.NotifyGameFinishRewardV2(result)
+    assert(result.main_character.level==5 and result.main_character.add==0)
+end)
+
+test("appearance selection validates pairs and preset bounds", function()
+    local s = fixture()
+    local p, data, emit = s.config.profile, sink()
+    local _, choices, observe = draw(s, emit)
+    observe("ReqChangeCharacterSkin",{character_id=200001,skin=40012501})
+    observe("ReqSaveCommonViews",{save_index=10,views={}})
+    observe("ReqUseCommonView",{index=-1})
+    assert(#data[2]==0 and p.presetIndex==0 and choices.ReqLogin==nil)
+    observe("ReqChangeCharacterSkin",{character_id=200001,skin=400102})
+    observe("ReqChangeMainCharacter",{character_id=20000125})
+    observe("ReqSetHiddenCharacter",{chara_list={200001}})
+    observe("ReqUpdateCharacterSort",{sort={20000125},hidden_characters={200001}})
+    observe("ReqUseTitle",{title=0})
+    observe("ReqSetLoadingImage",{images={}})
+    observe("ReqRandomCharacter",{enabled=true,pool={{character_id=200001,skin_id=400102}}})
+    observe("ReqSaveCommonViews",{save_index=9,is_use=1,views={
+        {slot=5,type=1,item_id=100,item_id_list={4,5}}, {slot=2,type=0,item_id=6,item_id_list={7}}}})
+    local saved = json.decode(data[2][8])
+    assert(saved.charSkin["200001"]==400102 and saved.starCharacter[1]==20000125 and saved.mainChar==20000125)
+    assert(saved.hiddenCharacters[1]==200001 and saved.randomCharPool[1][2]==400102)
+    assert(saved.presetIndex==9 and saved.viewsPresets[10][1].item_id==0 and #saved.viewsPresets[10][2].item_id_list==0)
+end)
+
+test("record links are user-visible local output only", function()
+    local data, emit = sink()
+    local routes = draw(fixture(), emit)
+    routes.ResLogin({account_id=1})
+    routes.ResGameRecord({head={uuid="0abc-9",accounts={{seat=0,nickname="a",account_id=1}}}})
+    assert(#data[1]==0 and #data[3]==1 and data[3][1]:find("（自己）",1,true))
+    assert(data[3][1]:find("0abc-9_a",1,true) and data[3][1]:find("_2",1,true))
+end)
+
+test("disabled helper emits nothing and active filters discard sensitive fields", function()
+    local s, data, emit = fixture(), sink()
+    local opts = s.config.settings
+    assert(next(events(opts,M,emit,json))==nil)
+    opts.helperSwitch = true
+    opts.sendAction = {"ActionNewRound","ActionDealTile","ActionLiqi"}
+    local handlers = events(opts,M,emit,json)
+    handlers.ResLogin({account_id=13,account={email="private"},access_token="secret"})
+    assert(data[1][1]=='{"account_id":13}')
+    assert(not handlers.ActionDiscardTile and not handlers.ReqLogin)
+    local round = {md5="original", token="secret", scores={123}, liqi={seat=1}}
+    handlers.ActionNewRound(round)
+    assert(round.md5=="original" and not data[1][2]:find("secret") and #json.decode(data[1][2]).md5==32)
+    assert(json.decode(data[1][3]).seat==1)
+end)
+
+test("sync events stay in order and opaque actions wait for typed callbacks", function()
+    local s, data, emit = fixture(), sink()
+    s.config.settings.helperSwitch = true
+    local handlers = events(s.config.settings,M,emit,json)
+    handlers.ResSyncGame({game_restore={actions={
+        {name="ActionNewRound",data={scores={25000}}},{name="ActionDealTile",data="opaque"},
+        {name="ActionLiqi",data=""},{name="Unrelated",data="ignored"}}}})
+    assert(#data[1]==0)
+    handlers.ActionDealTile({tile="1p"})
+    local a = json.decode(data[1][1]).sync_game_actions
+    assert(#a==3 and a[2].data.tile=="1p" and a[3].name=="ActionLiqi")
+    assert(data[1][1]:find('"data":{}',1,true))
+    handlers.ActionDealTile({tile="2m"})
+    assert(json.decode(data[1][2]).tile=="2m")
+end)
+
+test("nested riichi is independently selectable in live and restored actions", function()
+    local s, data, emit = fixture(), sink()
+    local opts = s.config.settings
+    opts.helperSwitch, opts.sendAction = true, {"ActionLiqi"}
+    local handlers = events(opts,M,emit,json)
+    local deal = {tile="9s",liqi={seat=1}}
+    handlers.ActionDealTile(deal)
+    handlers.ActionDealTile({tile="2m"})
+    assert(#data[1]==1 and data[1][1]=='{"seat":1}')
+    handlers.ResSyncGame({game_restore={actions={{name="ActionDealTile",data="opaque"}}}})
+    handlers.ActionDealTile(deal)
+    local batch = json.decode(data[1][2]).sync_game_actions
+    assert(#batch==1 and batch[1].name=="ActionLiqi" and batch[1].data.seat==1)
+    opts.sendAction = {"ActionDealTile"}
+    handlers = events(opts,M,emit,json)
+    handlers.ActionDealTile(deal)
+    assert(#data[1]==3 and data[1][3]=='{"tile":"9s"}' and deal.liqi.seat==1)
+    opts.sendMethod = {".lq.FastTest.authGame"}
+    handlers = events(opts,M,emit,json)
+    assert(not handlers.ActionDealTile and handlers.ResAuthGame)
+    handlers.ResAuthGame({seat_list={1,2,3},ready_id_list={2},game_config={
+        category=2, mode={mode=1,detail_rule={guyi_mode=1}},meta={mode_id=16}}})
+    local auth = json.decode(data[1][4])
+    assert(auth.game_config.mode.detail_rule.guyi_mode==1 and auth.ready_id_list[1]==2)
+end)
+
+test("classes loaded after initialization, host exceptions and disabled changes", function()
+    local s, data, emit = fixture(), sink()
+    s.config.settings.modSwitch=false
+    s.config.settings.helperSwitch=true
+    local factory = { Message=function()
+        local class = {}
+        local member = {type=class,__call=function() end,ParseFromString=function(obj, value)
+            if value=="error" then error("host") end
+            obj.account_id, obj.account = 9,{nickname="original"}
+            return true,nil,7
+        end}
+        return setmetatable(class,member)
+    end}
+    package.loaded["protobuf.protobuf"]=factory
+    local tick = adapter(s, emit, json, M, appearance, events)
+    tick()
+    local cls = factory.Message({name="ResLogin",full_name="lq.ResLogin"})
+    local parse = getmetatable(cls).ParseFromString
+    local msg = {}
+    local a,b,c = parse(msg,"ok")
+    assert(a and b==nil and c==7 and msg.account.nickname=="original" and #data[1]==1)
+    assert(not pcall(parse,msg,"error") and #data[1]==1)
+    local bad = factory.Message({name="ResLogin",full_name="other.ResLogin"})
+    getmetatable(bad).ParseFromString({}, "ok")
+    assert(#data[1]==1)
+    package.loaded["protobuf.protobuf"]=nil
+end)
+
+test("protobuf repeated fields keep typed containers", function()
+    local function repeated(add)
+        local methods = {remove=function(self,i) table.remove(self,i) end}
+        if add then methods.add=function(self) local item={} rawset(self,#self+1,item) return item end
+        else methods.append=function(self,n) rawset(self,#self+1,n) end end
+        return setmetatable({}, {__index=methods, __newindex=function() error("typed list") end})
+    end
+    local c = {characters=repeated(true),skins=repeated(false),ClearField=function() error("singular only") end}
+    setmetatable(c,{_getter={characters=true,skins=true}})
+    local routes = draw(fixture())
+    routes.ResCharacterInfo(c)
+    routes.ResCharacterInfo(c)
+    assert(#c.characters==2 and #c.skins==4 and c.characters[1].skin==400101)
+end)
+
+print("1.."..n)

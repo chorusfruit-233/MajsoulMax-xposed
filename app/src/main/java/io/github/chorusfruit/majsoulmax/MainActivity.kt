@@ -1,0 +1,233 @@
+package io.github.chorusfruit.majsoulmax
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Star
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent { MaxScreen(application as MaxApp, ::finish) }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        (application as MaxApp).refresh()
+    }
+}
+
+private val jade = Color(0xff115e52)
+private val paper = Color(0xfff5f5f0)
+private val light = lightColorScheme(
+    primary = jade, onPrimary = Color.White, background = paper,
+    surface = Color.White, surfaceContainer = Color.White, onSurface = Color(0xff182e2a),
+    onSurfaceVariant = Color(0xff51615c), primaryContainer = Color(0xffceefe4),
+    secondaryContainer = Color(0xffd3eee3), onSecondaryContainer = jade,
+    outlineVariant = Color(0xffe2e8e2),
+)
+private val dark = darkColorScheme(
+    primary = Color(0xff91dfc9), background = Color(0xff101816),
+    surface = Color(0xff1a2623), surfaceContainer = Color(0xff1a2623),
+    secondaryContainer = Color(0xff164e43), onSecondaryContainer = Color(0xffc6ede1),
+)
+
+@Composable
+internal fun MaxScreen(app: MaxApp, exit: () -> Unit) {
+    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) dark else light) {
+        val snackbar = remember { SnackbarHostState() }
+        val banner = app.message
+        LaunchedEffect(banner) {
+            if (banner.isNotEmpty()) {
+                snackbar.showSnackbar(banner)
+                app.message = ""
+            }
+        }
+        var tab by rememberSaveable { mutableIntStateOf(0) }
+        val pages = listOf("概览" to Icons.Outlined.Home, "装扮" to Icons.Outlined.Person,
+            "牌局" to Icons.Outlined.Star, "设置" to Icons.Outlined.Settings)
+        val positions = pages.map { rememberScrollState() }
+        val saved = app.snapshot
+        val dirty = saved != null && app.draft != saved.config
+        var confirmDiscard by rememberSaveable { mutableStateOf(false) }
+        BackHandler(enabled = dirty) { confirmDiscard = true }
+        if (confirmDiscard && saved != null) AlertDialog(
+            onDismissRequest = { confirmDiscard = false },
+            title = { Text("还有未保存的更改") },
+            text = { Text("退出会丢失这次修改。可继续编辑并点「保存更改」。") },
+            confirmButton = {
+                TextButton(onClick = { confirmDiscard = false }) { Text("继续编辑") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    confirmDiscard = false
+                    app.draft = saved.config
+                    exit()
+                }) { Text("放弃并退出") }
+            },
+        )
+        Scaffold(
+            topBar = {
+                Row(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(
+                    WindowInsetsSides.Horizontal + WindowInsetsSides.Top)).padding(horizontal = 20.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Image(painterResource(R.drawable.ic_module), null, Modifier.size(36.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Text("雀魂 Max", fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    if (dirty) Button(onClick = { app.save() }) { Text("保存更改") }
+                    else if (saved != null) TextButton(onClick = { app.save() }) { Text("重新应用") }
+                }
+            },
+            bottomBar = {
+                NavigationBar(tonalElevation = 0.dp) {
+                    pages.forEachIndexed { i, (title, icon) ->
+                        NavigationBarItem(tab == i, onClick = { tab = i }, icon = { Icon(icon, null) },
+                            label = { Text(title) })
+                    }
+                }
+            },
+            snackbarHost = { SnackbarHost(snackbar) },
+        ) { padding ->
+            Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
+                if (saved == null) {
+                    if (app.initializationError) Button(onClick = app::reset) { Text("重置配置") }
+                    else CircularProgressIndicator(Modifier.padding(32.dp))
+                } else key(tab) {
+                    Column(
+                        Modifier.widthIn(max = 680.dp).fillMaxWidth().verticalScroll(positions[tab])
+                            .padding(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 32.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        when (tab) {
+                            0 -> Overview(app)
+                            1 -> Wardrobe(app, saved.catalog)
+                            2 -> GamePage(app)
+                            3 -> SettingsPage(app, saved.catalog)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(title, Modifier.padding(start = 4.dp), fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
+        Surface(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp, 6.dp), content = content)
+        }
+    }
+}
+
+@Composable
+internal fun Caption(text: String, modifier: Modifier = Modifier) {
+    Text(text, modifier, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
+internal fun Line(
+    label: String,
+    note: String = "",
+    onClick: (() -> Unit)? = null,
+    end: @Composable () -> Unit = {},
+) {
+    val modifier = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
+    Row(modifier.fillMaxWidth().heightIn(min = 54.dp).padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.weight(1f)) {
+            Text(label, fontWeight = FontWeight.Medium)
+            if (note.isNotEmpty()) Caption(note, Modifier.padding(top = 3.dp))
+        }
+        end()
+    }
+}
+
+@Composable
+internal fun Toggle(label: String, value: Boolean, note: String = "", change: (Boolean) -> Unit) {
+    Line(label, note, { change(!value) }) { Switch(value, onCheckedChange = change) }
+}
+
+@Composable
+internal fun DividerLine() { HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant) }
+
+@Composable
+private fun Overview(app: MaxApp) {
+    val framework = app.framework
+    val settings = app.draft.settings
+    val active = clients.keys.count { it in framework.scope }
+    val (title, message) = when {
+        framework.api == 0 -> "等待框架连接" to "请启用模块，勾选客户端后重新打开。"
+        framework.api < 102 -> "需要 API 102" to "当前框架版本过低，请升级后重新打开。"
+        !framework.synced -> "配置尚未同步" to "请检查框架是否支持远程偏好设置。"
+        active == 0 -> "选择客户端" to "请在模块作用域中勾选已安装的雀魂客户端。"
+        !settings.modSwitch && !settings.helperSwitch -> "功能已关闭" to "可分别启用本地装扮或本机助手。"
+        else -> "已同步配置" to "已勾选 $active 个客户端。完全退出并重启游戏后生效。"
+    }
+    Surface(shape = RoundedCornerShape(24.dp), color = jade, contentColor = Color.White) {
+        Column(Modifier.fillMaxWidth().padding(22.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(if (framework.api == 0) "LIBXPOSED   /   102" else "${framework.name}   /   API ${framework.api}",
+                    Modifier.weight(1f), fontSize = 12.sp, letterSpacing = 1.4.sp, color = Color(0xffbce6d5))
+                Text("中", Modifier.rotate(9f).background(Color(0xfffff6e5), RoundedCornerShape(6.dp))
+                    .padding(6.dp, 4.dp), color = Color(0xffc84933), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            }
+            Text(title, fontWeight = FontWeight.Bold, fontSize = 25.sp)
+            Text(message, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodyMedium,
+                color = Color(0xffe6f8f0))
+        }
+    }
+    Section("功能开关") {
+        Toggle("本地装扮", settings.modSwitch, "仅影响本机画面，不改变账号资产。") {
+            app.draft = app.draft.copy(settings = settings.copy(modSwitch = it))
+        }
+        DividerLine()
+        Toggle("本机助手", settings.helperSwitch, "只发送已选事件给此设备上的麻将助手。") {
+            app.draft = app.draft.copy(settings = settings.copy(helperSwitch = it))
+        }
+    }
+    Section("客户端作用域") {
+        clients.entries.forEachIndexed { i, (pkg, label) ->
+            if (i > 0) DividerLine()
+            Line(label, pkg) {
+                val text = when {
+                    pkg in framework.running -> "进程已加载"
+                    pkg in framework.scope -> "已勾选"
+                    framework.api == 0 -> "未连接"
+                    else -> "未勾选"
+                }
+                Text(text, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
+            }
+        }
+        TextButton(onClick = app::refresh, modifier = Modifier.align(Alignment.End)) { Text("刷新状态") }
+    }
+    Caption("进程加载后，还需游戏版本提供兼容的 ToLua 接口。请留意游戏内的连接提示。")
+}
