@@ -64,10 +64,10 @@ internal class LocalHelper(private val settings: Settings) {
     companion object { const val MAX_EVENT = 256 * 1024 }
 }
 
-internal class GameEvents(private val app: Application, private val snapshot: Snapshot) :
+internal class GameEvents(private val app: Application, private val snapshot: Snapshot, modulePath: String? = null) :
     Application.ActivityLifecycleCallbacks {
     private val settings = snapshot.config.settings
-    private val assistant = if (settings.panelSwitch) TableAssistant() else null
+    private val assistant = if (settings.panelSwitch) TableAssistant(modulePath) else null
     private val helper = if (settings.helperSwitch) LocalHelper(settings) else null
     private val main = Handler(Looper.getMainLooper())
     private val local by lazy { app.getSharedPreferences("io.github.chorusfruit.majsoulmax.choices", Context.MODE_PRIVATE) }

@@ -44,7 +44,7 @@ class MajsoulModule : XposedModule() {
         val settings = snapshot.config.settings
         if (!settings.active) return
         System.loadLibrary("majsoulmax")
-        val events = GameEvents(app, snapshot)
+        val events = GameEvents(app, snapshot, moduleApplicationInfo.sourceDir)
         val config = events.withLocalChoices().checked()
         val data = json.encodeToString(snapshot.copy(config = config)).toByteArray()
         NativeBridge.start(events, data)

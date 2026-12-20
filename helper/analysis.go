@@ -59,38 +59,22 @@ func tileName(t int, red bool) string {
 	return name
 }
 
-// Group long runs by suit, keeping short waits readable as named tiles.
+// Keep every tile name intact so Android can substitute artwork inline.
 func waitNames(w util.Waits) string {
 	tiles := w.AvailableTiles()
 	if len(tiles) == 0 {
 		return "有效牌已全部可见"
 	}
-	parts := []string{}
-	if len(tiles) <= 4 {
-		for _, t := range tiles {
-			parts = append(parts, fmt.Sprintf("%s×%d", tileName(t, false), w[t]))
+	var parts []string
+	for _, t := range tiles {
+		name := tileName(t, false)
+		if len(tiles) <= 4 {
+			name += fmt.Sprintf("×%d", w[t])
 		}
-	} else {
-		for suit := 0; suit < 4; suit++ {
-			var b strings.Builder
-			for _, t := range tiles {
-				if t/9 != suit {
-					continue
-				}
-				if suit == 3 {
-					b.WriteString(util.MahjongZH[t])
-				} else {
-					b.WriteRune([]rune("一二三四五六七八九")[t%9])
-				}
-			}
-			if b.Len() == 0 {
-				continue
-			}
-			if suit < 3 {
-				b.WriteRune([]rune("万筒索")[suit])
-			}
-			parts = append(parts, b.String())
-		}
+		parts = append(parts, name)
+	}
+	if len(tiles) > 4 {
+		return strings.Join(parts, " ")
 	}
 	return strings.Join(parts, "  ")
 }

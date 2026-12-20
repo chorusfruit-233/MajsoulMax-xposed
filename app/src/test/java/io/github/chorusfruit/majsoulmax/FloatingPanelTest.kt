@@ -1,6 +1,8 @@
 package io.github.chorusfruit.majsoulmax
 
 import android.os.Looper
+import android.text.Spanned
+import android.text.style.ReplacementSpan
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -27,7 +29,7 @@ import org.robolectric.annotation.Config
 class FloatingPanelTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
     private val root get() = compose.activity.window.decorView as ViewGroup
-    private fun text(value: String) = root.descendants.filterIsInstance<TextView>().firstOrNull { it.text == value }
+    private fun text(value: String) = root.descendants.filterIsInstance<TextView>().firstOrNull { it.text.toString() == value }
     private fun control(name: String) = root.descendants.first { it.contentDescription == name }
 
     private fun waitFor(check: () -> Boolean) {
@@ -44,12 +46,34 @@ class FloatingPanelTest {
         return app
     }
 
+    private fun artworkCount(text: CharSequence) =
+        (text as Spanned).getSpans(0, text.length, ReplacementSpan::class.java).size
+
+    @Test fun allTilesRenderAndKeepAccessibleNames() {
+        ready()
+        assertEquals(37, TileArt.codes.distinct().size)
+        val names = TileArt.codes.map(TileArt::name)
+        assertEquals(37, names.distinct().size)
+        assertEquals("赤五筒", TileArt.name("0p"))
+        assertEquals("白板", TileArt.name("5z"))
+        for (code in TileArt.codes) {
+            val tile = checkNotNull(TileArt[code])
+            assertEquals(150, tile.width)
+            assertEquals(216, tile.height)
+        }
+        val line = names.joinToString(" ")
+        val tiles = TileArt.inline(line, 40)
+        assertEquals(line, tiles.toString())
+        assertEquals(37, artworkCount(tiles))
+        assertEquals(3, artworkCount(TileArt.inline("用四索赤五索吃 → 打 红中", 40)))
+    }
+
     @Test fun tilePickerCountsRedFivesAndValidatesHandSize() {
         ready()
         compose.onNodeWithText("牌局").performClick()
         compose.onNodeWithText("选牌").performScrollTo().performClick()
         compose.onNodeWithText("已选 14 张").assertExists()
-        compose.onNodeWithContentDescription("移除中").performClick()
+        compose.onNodeWithContentDescription("移除红中").performClick()
         compose.onNodeWithText("已选 13 张").assertExists()
         compose.onNodeWithText("使用手牌").assertIsEnabled()
         compose.onNodeWithContentDescription("加入赤五万").performClick()
@@ -61,9 +85,9 @@ class FloatingPanelTest {
         repeat(3) { compose.onNodeWithContentDescription("加入五万").performClick() }
         compose.onNodeWithContentDescription("加入五万").assertIsNotEnabled()
         compose.onNodeWithText("示例").performClick()
-        compose.onNodeWithContentDescription("移除中").performClick()
+        compose.onNodeWithContentDescription("移除红中").performClick()
         compose.onNodeWithText("使用手牌").performClick()
-        compose.onNodeWithContentDescription("中").assertDoesNotExist()
+        compose.onNodeWithContentDescription("红中").assertDoesNotExist()
     }
 
     @Test fun settingsPreviewRunsNativeAnalysisWithoutAFrameworkOrHttp() {
@@ -76,7 +100,8 @@ class FloatingPanelTest {
         compose.onNodeWithText("试算并预览悬浮窗").performScrollTo().performClick()
         waitFor { text("打 红中") != null }
         compose.runOnIdle {
-            assertNotNull(text("二万×3  五万×4"))
+            assertNotNull(text("打 红中")!!.compoundDrawables[0])
+            assertEquals(2, artworkCount(text("二万×3  五万×4")!!.text))
             assertNotNull(text("进张   2 种 · 7 枚"))
             assertFalse(app.draft.settings.panelSwitch)
             assertFalse(app.draft.settings.helperSwitch)
@@ -108,7 +133,8 @@ class FloatingPanelTest {
         }
         waitFor { text("打 红中") != null }
         compose.runOnIdle {
-            assertNotNull(text("二万×3  五万×4"))
+            assertNotNull(text("打 红中")!!.compoundDrawables[0])
+            assertEquals(2, artworkCount(text("二万×3  五万×4")!!.text))
             events.onActivityPaused(compose.activity)
             assertNull(text("打 红中"))
             events.onActivityResumed(compose.activity)
@@ -152,7 +178,7 @@ class FloatingPanelTest {
             assertTrue(box.x + box.width <= root.width && box.y + box.height <= root.height)
             assertTrue(control("收起面板").performClick())
             assertEquals(View.GONE, control("关闭面板").visibility)
-            assertNotNull(text("●  打 红中"))
+            assertNotNull(text("●  打 红中")!!.compoundDrawables[0])
         }
         compose.waitForIdle()
         compose.runOnIdle {

@@ -73,6 +73,7 @@ class MaxApp : Application(), XposedServiceHelper.OnServiceListener {
         scope.launch {
             runCatching {
                 val restored = withContext(Dispatchers.IO) {
+                    TileArt.load { assets.open(it) }
                     wardrobeNames // Warm the offline name index off the UI thread, including on upgrades.
                     val stored = local.getString(SNAPSHOT, null)
                     if (stored == null) defaults else json.decodeFromString<Snapshot>(stored).let {

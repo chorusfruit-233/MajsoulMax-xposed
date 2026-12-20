@@ -41,7 +41,11 @@ def verify(apk):
         check(len(names) == len(set(names)), "Duplicate ZIP entry")
 
         assets = pathlib.Path(__file__).resolve().parents[1] / "app/src/main/assets"
-        for path in ("wardrobe_names.json", "licenses/mahjong-helper.txt", "licenses/go.txt"):
+        faces = [f"tiles/{n}{s}.png" for s in "mps" for n in range(10)]
+        faces.extend(f"tiles/{n}z.png" for n in range(1, 8))
+        check({n for n in names if n.startswith("assets/tiles/")} == {"assets/" + f for f in faces},
+              "Expected all 37 mahjong faces, including red fives")
+        for path in ("wardrobe_names.json", "licenses/mahjong-helper.txt", "licenses/go.txt", "licenses/tiles.txt", *faces):
             check(z.read("assets/" + path) == (assets / path).read_bytes(), f"Wrong asset: {path}")
 
         def resource(path):

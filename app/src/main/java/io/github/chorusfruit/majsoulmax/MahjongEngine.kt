@@ -53,7 +53,7 @@ internal object MahjongEngine {
 }
 
 /** Consume events in order. Only show the newest result, never a backlog of stale prompts. */
-internal class TableAssistant(private val engine: (ByteArray) -> Advice = MahjongEngine::read) {
+internal class TableAssistant(modulePath: String? = null) {
     private val ui = Handler(Looper.getMainLooper())
     private val generation = AtomicLong()
     private val worker = ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS, ArrayBlockingQueue(64)).apply {
@@ -61,12 +61,21 @@ internal class TableAssistant(private val engine: (ByteArray) -> Advice = Mahjon
     }
     val panel = FloatingPanel { stop() }
 
+    init {
+        // Ordered before the first event. If the module APK is inaccessible,
+        // the textual advice still works.
+        if (modulePath != null) worker.execute {
+            runCatching { TileArt.fromModule(modulePath) }
+                .onFailure { Log.w(TAG, "无法加载牌面，将使用文字提示") }
+        }
+    }
+
     @Synchronized
     fun enqueue(bytes: ByteArray) {
         if (worker.isShutdown) return
         val index = generation.incrementAndGet()
         fun schedule(data: ByteArray) = worker.execute {
-            val advice = engine(data)
+            val advice = MahjongEngine.read(data)
             if (generation.get() == index) ui.post {
                 if (generation.get() == index) panel.show(advice)
             }

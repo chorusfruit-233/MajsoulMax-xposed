@@ -2,7 +2,7 @@ package io.github.chorusfruit.majsoulmax
 
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -15,13 +15,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
@@ -66,10 +65,11 @@ internal fun Practice() {
             supportingText = { Text("万 m、筒 p、索 s、字 z，赤五用 0。副露写在 # 后。") },
             isError = message.isNotEmpty(), enabled = !busy, singleLine = true, modifier = Modifier.fillMaxWidth())
     } else {
-        Row(Modifier.fillMaxWidth().clickable(enabled = !busy) {
+        Row(Modifier.fillMaxWidth().background(Color(0xff174d45), RoundedCornerShape(11.dp))
+            .clickable(enabled = !busy) {
             preview = null
             editing = true
-        }.padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        }.padding(horizontal = 5.dp, vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(1.dp)) {
             tiles.forEach { Tile(it, compact = true) }
         }
     }
@@ -159,30 +159,14 @@ private fun RowScope.Tile(code: String?, compact: Boolean = false, enabled: Bool
         Spacer(modifier.background(MaterialTheme.colorScheme.surfaceVariant, shape))
         return
     }
-    val red = code[0] == '0'
-    val rank = if (red) "五" else "一二三四五六七八九"[code[0] - '1'].toString()
-    val honor = code[1] == 'z'
-    val suit = when (code[1]) {
-        'm' -> "万"
-        'p' -> "筒"
-        's' -> "索"
-        else -> "东南西北白发中"[code[0] - '1'].toString()
-    }
-    val name = if (honor) suit else (if (red) "赤" else "") + rank + suit
-    val ink = when {
-        red || suit == "中" -> Color(0xFFB72922)
-        suit == "发" || suit == "索" -> Color(0xFF126746)
-        suit == "筒" -> Color(0xFF24568B)
-        else -> Color(0xFF233533)
-    }
+    val name = TileArt.name(code)
     val touch = if (click == null) Modifier else Modifier.clickable(enabled = enabled, onClick = click)
-    Box(modifier.alpha(if (enabled) 1f else 0.38f)
-        .background(if (red) Color(0xFFFFE6D6) else Color(0xFFFFFDF6), shape)
-        .border(1.dp, if (red) Color(0xFFCD6657) else Color(0xFFBCCDC4), shape)
-        .semantics { contentDescription = (if (remove) "移除" else if (click != null) "加入" else "") + name }
-        .then(touch), contentAlignment = Alignment.Center) {
-        Text(if (honor) suit else "$rank\n$suit", color = ink, fontWeight = FontWeight.Bold,
-            lineHeight = if (compact) 15.sp else 18.sp, fontSize = if (compact) 12.sp else 15.sp,
-            textAlign = TextAlign.Center, softWrap = false, maxLines = 2)
-    }
+    val description = (if (remove) "移除" else if (click != null) "加入" else "") + name
+    Image(
+        bitmap = checkNotNull(TileArt[code]).asImageBitmap(),
+        contentDescription = description,
+        contentScale = ContentScale.Fit,
+        filterQuality = FilterQuality.Medium,
+        modifier = modifier.alpha(if (enabled) 1f else 0.5f).then(touch),
+    )
 }

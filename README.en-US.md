@@ -28,6 +28,7 @@ The **设置** page supports JSON import and export, reset, and data updates. It
 
 <img src="docs/assistant-preview.png" alt="Offline floating panel preview" width="265"> <img src="docs/hand-editor.png" alt="Practice hand picker" width="265">
 
+- The picker, hand and floating panel share 37 tile designs. Red fives use red ink with a dot. White dragons have blank faces. Tap tiles in the upper rows to remove them and in the lower rows to add them.
 - Try **牌局 → 选牌 → 试算并预览悬浮窗** with 13 or 14 tiles. This works offline without the framework or game. **输入牌谱** accepts notation such as `12334m456p678s557z`, with `0` for red fives and melds after `#`. Practice assumes a four-player East round as dealer with no visible discards or dora indicators.
 - In a permitted practice game, enable **麻将助手悬浮窗**, save and restart the game. Both the wardrobe and HTTP helper can stay off. Drag the title, tap to collapse or expand, or close with × until the next game restart. The panel lives inside the foreground game window and requires no overlay permission.
 - The panel shows shanten, effective draws, discard candidates, calls offered by the game, furiten, estimated points in four-player play, and defensive suggestions against riichi. Counts exclude visible tiles and include unseen tiles outside the live wall. The player makes every decision.
@@ -72,3 +73,5 @@ Run `python3 tools/update_catalog.py` to refresh the bundled catalog, version an
 [GPL-3.0](LICENSE), continuing [MajsoulMax-rs](https://github.com/Xerxes-2/MajsoulMax-rs). Thanks to [MajsoulMax](https://github.com/Avenshy/MajsoulMax), [libxposed](https://github.com/libxposed/api), [ToLua](https://github.com/topameng/tolua) and [mahjong-helper](https://github.com/EndlessCheng/mahjong-helper). The embedded [json.lua 0.1.2](https://github.com/rxi/json.lua) retains its MIT notice.
 
 The APK includes the [mahjong-helper MIT notice](app/src/main/assets/licenses/mahjong-helper.txt) and the [Go license](app/src/main/assets/licenses/go.txt).
+
+Tile faces come from [Riichi Mahjong Tiles](https://github.com/FluffyStuff/riichi-mahjong-tiles) by FluffyStuff under [CC0](app/src/main/assets/licenses/tiles.txt). The app draws the tile bodies. No official Mahjong Soul artwork is included.

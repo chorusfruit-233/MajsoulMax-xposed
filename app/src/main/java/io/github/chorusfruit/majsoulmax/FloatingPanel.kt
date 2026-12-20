@@ -152,7 +152,7 @@ internal class FloatingPanel(private val preview: Boolean = false, private val o
             render()
         }
 
-        private fun TextView.line(value: String) {
+        private fun TextView.line(value: CharSequence) {
             text = value
             visibility = if (value.isEmpty()) GONE else VISIBLE
         }
@@ -170,13 +170,16 @@ internal class FloatingPanel(private val preview: Boolean = false, private val o
             background = shape(Color.argb(242, 13, 38, 35), if (small) 20 else 16).apply {
                 setStroke(dp(1), Color.argb(90, 120, 224, 189))
             }
+            TileArt.leadingTile(title, if (small) advice.heading else "", dp(27))
+            TileArt.leadingTile(heading, advice.heading, dp(42))
             heading.line(advice.heading)
             metric.line(advice.metric)
             counts.line(if (advice.counts.isBlank()) "" else "进张   ${advice.counts}")
-            waits.line(advice.waits)
-            other.line(advice.other)
-            note.line(advice.note)
-            defense.line(advice.defense)
+            waits.setLineSpacing(dp(2).toFloat(), 1f)
+            waits.line(TileArt.inline(advice.waits, dp(if ("×" in advice.waits) 33 else 27)))
+            other.line(TileArt.inline(advice.other, dp(25)))
+            note.line(TileArt.inline(advice.note, dp(25)))
+            defense.line(TileArt.inline(advice.defense, dp(25)))
             scroll.scrollTo(0, 0)
             requestLayout()
         }
@@ -189,7 +192,7 @@ internal class FloatingPanel(private val preview: Boolean = false, private val o
             val i = insets()
             val w = MeasureSpec.getSize(widthMeasureSpec) - (i?.left ?: 0) - (i?.right ?: 0) - dp(16)
             val h = MeasureSpec.getSize(heightMeasureSpec) - (i?.top ?: 0) - (i?.bottom ?: 0) - dp(16)
-            val target = if (compact) dp(116) else dp(248)
+            val target = if (compact) dp(128) else dp(248)
             super.onMeasure(
                 MeasureSpec.makeMeasureSpec(w.coerceIn(1, target), MeasureSpec.EXACTLY),
                 MeasureSpec.makeMeasureSpec(h.coerceIn(1, dp(260)), MeasureSpec.AT_MOST),

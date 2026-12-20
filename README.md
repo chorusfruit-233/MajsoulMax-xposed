@@ -30,6 +30,8 @@
 
 <img src="docs/assistant-preview.png" alt="在牌局设置中预览悬浮窗" width="265"> <img src="docs/hand-editor.png" alt="点选手牌" width="265">
 
+选牌、手牌和悬浮窗共用 37 种立体牌面。赤五用红色图案和圆点标识，白板保留空白牌面。点选牌器上方的牌可移除，下方的牌可加入。
+
 「牌局」里的**离线试算**无需启动游戏或框架。点「选牌」，从牌面中选 13 或 14 张，再点「试算并预览悬浮窗」。也可以点「输入牌谱」使用 `12334m456p678s557z` 等简写。万、筒、索、字分别用 `m p s z`，赤五用 `0`，副露放在 `#` 后，如 `456p678s55z34m#123m`。试算按四人东场庄家计算，没有牌河或宝牌指示牌。
 
 1. 在允许辅助的练习环境中，打开「概览」或「牌局」里的「麻将助手悬浮窗」，保存更改并重启游戏。**本地装扮和外接助手可以同时关闭。**
@@ -91,3 +93,5 @@ python3 tools/check_tolua.py
 沿用本仓库的 [GPL-3.0 许可证](LICENSE)。感谢 [MajsoulMax-rs](https://github.com/Xerxes-2/MajsoulMax-rs)、[MajsoulMax](https://github.com/Avenshy/MajsoulMax)、[libxposed](https://github.com/libxposed/api)、[ToLua](https://github.com/topameng/tolua) 和 [mahjong-helper](https://github.com/EndlessCheng/mahjong-helper)。内嵌的 [json.lua 0.1.2](https://github.com/rxi/json.lua) 保留原 MIT 许可声明。
 
 打包的 [mahjong-helper](app/src/main/assets/licenses/mahjong-helper.txt) 遵循 MIT 许可。[Go 运行时许可](app/src/main/assets/licenses/go.txt)一并附在 APK 的 `assets/licenses/` 目录。
+
+牌面图案来自 FluffyStuff 的 [Riichi Mahjong Tiles](https://github.com/FluffyStuff/riichi-mahjong-tiles)，按 [CC0](app/src/main/assets/licenses/tiles.txt) 使用。牌身由应用绘制，未包含雀魂官方贴图。

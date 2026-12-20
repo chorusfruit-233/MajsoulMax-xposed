@@ -230,3 +230,10 @@ func TestLegalMeldHintDoesNotChangeHand(t *testing.T) {
 		t.Fatal(after)
 	}
 }
+
+func TestLongWaitsKeepIndividualTileNames(t *testing.T) {
+	waits := util.Waits{0: 1, 1: 2, 4: 0, 9: 2, 18: 2, 33: 1}
+	if got := waitNames(waits); got != "一万 二万 一筒 一索 红中" {
+		t.Fatalf("unexpected tiles: %q", got)
+	}
+}
