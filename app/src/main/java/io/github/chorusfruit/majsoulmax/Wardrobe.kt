@@ -21,6 +21,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 
 @Composable
 private fun Picker(
@@ -60,6 +61,8 @@ private fun Picker(
     }
     val checkedNames = pending.mapTo(mutableSetOf(), names::label)
     AlertDialog(
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = Modifier.widthIn(max = 520.dp).padding(horizontal = 20.dp),
         containerColor = MaterialTheme.colorScheme.surface,
         onDismissRequest = { open = false },
         title = {
@@ -90,7 +93,7 @@ private fun Picker(
                     Modifier.padding(vertical = 16.dp),
                 )
                 key(filter) {
-                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
+                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 288.dp)) {
                         items(visible, key = { it.id }) { choice ->
                             val checked = choice.name in checkedNames
                             val action = if (multiple) {

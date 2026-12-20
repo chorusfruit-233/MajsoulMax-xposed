@@ -115,6 +115,7 @@ class SettingsUiTest {
         assertNoResourceNumbers()
     }
 
+    @Config(sdk = [35], qualifiers = "w390dp-h840dp-xhdpi")
     @Test fun skinSearchCanAlsoChangeTheCharacter() {
         val app = ready()
         compose.onNodeWithText("装扮").performClick()
