@@ -40,9 +40,9 @@ def verify(apk):
         names = z.namelist()
         check(len(names) == len(set(names)), "Duplicate ZIP entry")
 
-        names_file = "wardrobe_names.json"
-        bundled = pathlib.Path(__file__).resolve().parents[1] / "app/src/main/assets" / names_file
-        check(z.read("assets/" + names_file) == bundled.read_bytes(), "Wrong offline wardrobe names")
+        assets = pathlib.Path(__file__).resolve().parents[1] / "app/src/main/assets"
+        for path in ("wardrobe_names.json", "licenses/mahjong-helper.txt", "licenses/go.txt"):
+            check(z.read("assets/" + path) == (assets / path).read_bytes(), f"Wrong asset: {path}")
 
         def resource(path):
             return z.read("META-INF/xposed/" + path).decode().strip()
@@ -60,6 +60,7 @@ def verify(apk):
             if name.startswith("classes") and name.endswith(".dex"):
                 classes.update(dex_classes(z.read(name)))
         for name in [entry, PACKAGE + ".NativeBridge", PACKAGE + ".MainActivity",
+                     PACKAGE + ".MahjongEngine", PACKAGE + ".FloatingPanel",
                      "io.github.libxposed.service.XposedProvider"]:
             check("L" + name.replace(".", "/") + ";" in classes, f"Class missing: {name}")
         check(not any(c.startswith("Lio/github/libxposed/api/") for c in classes),
@@ -67,21 +68,21 @@ def verify(apk):
         check(not any(n.endswith((".key", ".cer", "xposed_init")) for n in names),
               "Unexpected legacy asset")
         check({n.split("/")[1] for n in names if n.startswith("lib/")} == ABIS, "Wrong ABI list")
+        jni = "Java_" + PACKAGE.replace(".", "_")
         for abi in sorted(ABIS):
-            data = z.read(f"lib/{abi}/{native}")
-            library = pathlib.Path(directory, native)
-            library.write_bytes(data)
-            symbols = subprocess.check_output(["readelf", "--dyn-syms", "--wide", library], text=True)
-            exports = {line.split()[-1] for line in symbols.splitlines()
-                       if "GLOBAL" in line and "UND" not in line and "DEFAULT" in line}
-            check("native_init" in exports, "Missing native_init")
-            check("Java_" + PACKAGE.replace(".", "_") + "_NativeBridge_configure" in exports,
-                  "Missing JNI entry")
-            if abi == "arm64-v8a":
-                elf = subprocess.check_output(["readelf", "-lW", library], text=True)
-                loads = [int(line.split()[-1], 16) for line in elf.splitlines() if line.strip().startswith("LOAD ")]
-                check(loads and min(loads) >= 16384, "ARM64 library needs 16 KiB page support")
-        print(f"{apk}: API 102, Java + native entry points, both ARM ABIs, scope OK")
+            for lib, needed in [(native, {"native_init", jni + "_NativeBridge_configure"}),
+                                ("libmahjonghelper.so", {jni + "_MahjongEngine_analyze"})]:
+                library = pathlib.Path(directory, lib)
+                library.write_bytes(z.read(f"lib/{abi}/{lib}"))
+                symbols = subprocess.check_output(["readelf", "--dyn-syms", "--wide", library], text=True)
+                exports = {line.split()[-1] for line in symbols.splitlines()
+                           if "GLOBAL" in line and "UND" not in line and "DEFAULT" in line}
+                check(needed <= exports, f"{abi}/{lib} missing {needed - exports}")
+                if abi == "arm64-v8a":
+                    elf = subprocess.check_output(["readelf", "-lW", library], text=True)
+                    loads = [int(line.split()[-1], 16) for line in elf.splitlines() if line.strip().startswith("LOAD ")]
+                    check(loads and min(loads) >= 16384, f"{lib} needs 16 KiB page support")
+        print(f"{apk}: API 102, Java + native entry points, mahjong-helper, both ARM ABIs, scope OK")
 
 
 if __name__ == "__main__":

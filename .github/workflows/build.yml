@@ -20,6 +20,13 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.26.x"
+          cache-dependency-path: helper/go.sum
+      - name: Test embedded mahjong-helper
+        working-directory: helper
+        run: go test ./...
       - uses: gradle/actions/setup-gradle@v4
       - uses: android-actions/setup-android@v3
         with:

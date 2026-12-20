@@ -189,7 +189,7 @@ private fun Overview(app: MaxApp) {
         framework.api < 102 -> "需要 API 102" to "当前框架版本过低，请升级后重新打开。"
         !framework.synced -> "配置尚未同步" to "请检查框架是否支持远程偏好设置。"
         active == 0 -> "选择客户端" to "请在模块作用域中勾选已安装的雀魂客户端。"
-        !settings.modSwitch && !settings.helperSwitch -> "功能已关闭" to "可分别启用本地装扮或本机助手。"
+        !settings.active -> "功能已关闭" to "可单独启用装扮、悬浮面板或外接助手。"
         else -> "已同步配置" to "已勾选 $active 个客户端。完全退出并重启游戏后生效。"
     }
     Surface(shape = RoundedCornerShape(24.dp), color = jade, contentColor = Color.White) {
@@ -210,7 +210,11 @@ private fun Overview(app: MaxApp) {
             app.draft = app.draft.copy(settings = settings.copy(modSwitch = it))
         }
         DividerLine()
-        Toggle("本机助手", settings.helperSwitch, "只发送已选事件给此设备上的麻将助手。") {
+        Toggle("麻将助手悬浮窗", settings.panelSwitch, "游戏内直接分析手牌，可在「牌局」中离线试算。") {
+            app.draft = app.draft.copy(settings = settings.copy(panelSwitch = it))
+        }
+        DividerLine()
+        Toggle("外接助手", settings.helperSwitch, "将选定事件发送给本机另行启动的 HTTP 服务。") {
             app.draft = app.draft.copy(settings = settings.copy(helperSwitch = it))
         }
     }

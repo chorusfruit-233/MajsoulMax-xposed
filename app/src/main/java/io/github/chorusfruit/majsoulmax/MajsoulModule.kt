@@ -42,11 +42,11 @@ class MajsoulModule : XposedModule() {
             json.decodeFromString<Snapshot>(raw)
         }
         val settings = snapshot.config.settings
-        if (!settings.modSwitch && !settings.helperSwitch) return
+        if (!settings.active) return
+        System.loadLibrary("majsoulmax")
         val events = GameEvents(app, snapshot)
         val config = events.withLocalChoices().checked()
         val data = json.encodeToString(snapshot.copy(config = config)).toByteArray()
-        System.loadLibrary("majsoulmax")
         NativeBridge.start(events, data)
         log(Log.INFO, TAG, "API 102 · ${app.packageName} · ${snapshot.catalog.version}")
     }

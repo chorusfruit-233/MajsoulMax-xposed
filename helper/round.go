@@ -1,0 +1,406 @@
+package main
+
+import (
+	"slices"
+
+	"github.com/EndlessCheng/mahjong-helper/util"
+	"github.com/EndlessCheng/mahjong-helper/util/model"
+)
+
+// Only fields projected by panel.lua are consumed here. Seats are relative
+// to the table, never account numbers.
+type action struct {
+	Name                                    string
+	Hand                                    string
+	Players, Dealer, Wind, Seat, Mode, Left int
+	Self, Reach                             *int
+	Tile                                    string
+	Tiles, Doras, Forbidden, Calls          []string
+	Froms                                   []int
+	Riichi, Furiten, Ron, Tsumo             bool
+	Actions                                 []action
+}
+
+type opponent struct {
+	turns int
+	ready bool
+	safe  [34]bool
+}
+
+type round struct {
+	p                   *model.PlayerInfo
+	me, players, dealer int
+	rivals              [4]opponent
+	red                 [3]int // concealed only, unlike model.PlayerInfo.NumRedFives
+	indicators          []int
+	forbidden           [34]bool
+	drawn, offered      string
+	calls               []string
+	furiten, ron, tsumo bool
+	status              advice
+}
+
+var outOfSync = advice{Heading: "等待重新同步", Note: "牌局数据不完整，将在重连或下一局恢复。", Idle: true}
+var waiting = advice{Heading: "等待开局", Note: "识别到手牌后自动分析。拖动标题可移动面板。", Idle: true}
+
+func (r *round) receive(a action) advice {
+	if a.Name == "restore" {
+		*r = round{}
+		if len(a.Actions) == 0 || len(a.Actions) > 1024 || a.Actions[0].Name != "start" {
+			r.status = outOfSync
+		} else {
+			for _, v := range a.Actions {
+				r.apply(v)
+			}
+		}
+	} else {
+		r.apply(a)
+	}
+	if r.p == nil {
+		if r.status.Heading == "" {
+			return waiting
+		}
+		return r.status
+	}
+	return r.analyze()
+}
+
+func (r *round) apply(a action) {
+	switch a.Name {
+	case "reset", "sync":
+		*r = round{status: waiting}
+		if a.Name == "sync" {
+			r.status = outOfSync
+		}
+		return
+	case "end":
+		*r = round{status: advice{Heading: "本局结束", Note: "等待下一局发牌", Idle: true}}
+		return
+	case "unsupported":
+		*r = round{status: advice{Heading: "特殊玩法", Note: "仅分析标准日麻对局。", Idle: true}}
+		return
+	case "start":
+		*r = round{}
+		if !r.start(a) {
+			*r = round{status: outOfSync}
+		}
+		return
+	}
+	if r.p == nil {
+		return
+	}
+	if !r.advance(a) {
+		*r = round{status: outOfSync}
+	}
+}
+
+func (r *round) start(a action) bool {
+	if (a.Players != 3 && a.Players != 4) || a.Dealer < 0 || a.Dealer >= a.Players ||
+		a.Wind < 0 || a.Wind > 3 || (len(a.Tiles) != 13 && len(a.Tiles) != 14) {
+		return false
+	}
+	r.players, r.dealer, r.me = a.Players, a.Dealer, -1
+	r.p = model.NewSimplePlayerInfo(make([]int, 34), nil)
+	r.p.RoundWindTile = 27 + a.Wind
+	r.p.LeftDrawTilesCount = a.Left
+	if r.players == 3 {
+		for t := 1; t < 8; t++ {
+			r.p.LeftTiles34[t] = 0
+		}
+	}
+	if !r.identify(a.Self) {
+		return false
+	}
+	if len(a.Tiles) == 14 {
+		if !r.identify(&a.Dealer) {
+			return false
+		}
+	}
+	for _, s := range a.Tiles {
+		if !r.draw(s) {
+			return false
+		}
+	}
+	r.tsumo, r.furiten = a.Tsumo, a.Furiten
+	return r.doras(a.Doras)
+}
+
+func (r *round) identify(seat *int) bool {
+	if seat == nil {
+		return true
+	}
+	if *seat < 0 || *seat >= r.players || (r.me != -1 && r.me != *seat) {
+		return false
+	}
+	r.me = *seat
+	r.p.SelfWindTile = 27 + (r.me-r.dealer+r.players)%r.players
+	r.p.IsParent = r.me == r.dealer
+	return true
+}
+
+func (r *round) expose(t int) bool {
+	if t < 0 || r.p.LeftTiles34[t] == 0 {
+		return false
+	}
+	r.p.LeftTiles34[t]--
+	return true
+}
+
+func (r *round) doras(values []string) bool {
+	if len(values) > 5 {
+		return false
+	}
+	for i, v := range values {
+		t, _ := tile(v)
+		if i < len(r.indicators) {
+			if t != r.indicators[i] {
+				return false
+			}
+			continue
+		}
+		if !r.expose(t) {
+			return false
+		}
+		r.indicators = append(r.indicators, t)
+		r.p.DoraTiles = append(r.p.DoraTiles, model.DoraTile(t, r.players == 3))
+	}
+	return true
+}
+
+func (r *round) draw(s string) bool {
+	t, red := tile(s)
+	if !r.expose(t) {
+		return false
+	}
+	r.p.HandTiles34[t]++
+	if red {
+		r.red[t/9]++
+		r.p.NumRedFives[t/9]++
+	}
+	r.drawn = s
+	return true
+}
+
+// Moving a concealed tile into a meld or the river does not expose another
+// copy. A red five in a meld still counts towards the player's dora.
+func (r *round) remove(t int, red, discard bool) bool {
+	if t < 0 || r.p.HandTiles34[t] == 0 {
+		return false
+	}
+	if red {
+		if r.red[t/9] == 0 {
+			return false
+		}
+		r.red[t/9]--
+		if discard {
+			r.p.NumRedFives[t/9]--
+		}
+	} else if t < 27 && t%9 == 4 && r.red[t/9] == r.p.HandTiles34[t] {
+		return false
+	}
+	r.p.HandTiles34[t]--
+	return true
+}
+
+func (r *round) markReady(seat int) bool {
+	if seat < 0 || seat >= r.players {
+		return false
+	}
+	if seat == r.me {
+		r.p.IsRiichi = true
+	} else {
+		r.rivals[seat].ready = true
+	}
+	return true
+}
+
+func (r *round) advance(a action) bool {
+	if a.Seat < 0 || a.Seat >= r.players || !r.identify(a.Self) || !r.doras(a.Doras) {
+		return false
+	}
+	if a.Reach != nil && !r.markReady(*a.Reach) {
+		return false
+	}
+	r.ron, r.tsumo = a.Ron, a.Tsumo
+	r.offered, r.calls = "", nil
+	if a.Name == "reach" {
+		return r.markReady(a.Seat)
+	}
+	r.forbidden = [34]bool{}
+	r.furiten = a.Furiten
+	mine := a.Seat == r.me
+	switch a.Name {
+	case "draw":
+		r.p.LeftDrawTilesCount = a.Left
+		// In standard live games only our own draw includes a tile. This
+		// also recovers the seat on reconnect if the login was missed.
+		if r.me < 0 && a.Tile != "" {
+			mine = r.identify(&a.Seat)
+		}
+		if mine && !r.draw(a.Tile) {
+			return false
+		}
+	case "discard":
+		t, red := tile(a.Tile)
+		if t < 0 {
+			return false
+		}
+		if mine {
+			if !r.remove(t, red, true) {
+				return false
+			}
+			r.p.DiscardTiles = append(r.p.DiscardTiles, t)
+		} else {
+			if !r.expose(t) {
+				return false
+			}
+			r.rivals[a.Seat].turns++
+			r.offered, r.calls = a.Tile, a.Calls
+		}
+		if a.Riichi && !r.markReady(a.Seat) {
+			return false
+		}
+		for i := range r.rivals {
+			if i == a.Seat || r.rivals[i].ready {
+				r.rivals[i].safe[t] = true
+			}
+		}
+	case "meld":
+		if !r.meld(a, mine) {
+			return false
+		}
+		if mine {
+			for _, s := range a.Forbidden {
+				t, _ := tile(s)
+				if t >= 0 {
+					r.forbidden[t] = true
+				}
+			}
+		}
+	case "kan":
+		if !r.kan(a, mine) {
+			return false
+		}
+	case "north":
+		if r.players != 3 {
+			return false
+		}
+		if mine {
+			if !r.remove(30, false, false) {
+				return false
+			}
+			r.p.NukiDoraNum++
+		} else if !r.expose(30) {
+			return false
+		}
+	default:
+		return false
+	}
+	n := util.CountOfTiles34(r.p.HandTiles34) + 3*len(r.p.Melds)
+	expected := 13
+	if mine && (a.Name == "draw" || (a.Name == "meld" && a.Mode != 2)) {
+		expected = 14
+	}
+	return n == expected && len(r.p.Melds) <= 4
+}
+
+func validMeld(ts []int, chi bool) bool {
+	if chi {
+		return len(ts) == 3 && ts[0] < 27 && ts[0]/9 == ts[2]/9 && ts[1] == ts[0]+1 && ts[2] == ts[0]+2
+	}
+	return (len(ts) == 3 || len(ts) == 4) && ts[0] == ts[len(ts)-1]
+}
+
+// The claimed tile was already counted when it was discarded. For an
+// opponent's meld expose only the tiles that came from their hand.
+func (r *round) meld(a action, mine bool) bool {
+	if a.Mode < 0 || a.Mode > 2 || len(a.Tiles) != len(a.Froms) ||
+		len(a.Tiles) < 3 || len(a.Tiles) > 4 || (a.Mode == 2) != (len(a.Tiles) == 4) {
+		return false
+	}
+	m := model.Meld{MeldType: []int{model.MeldTypeChi, model.MeldTypePon, model.MeldTypeMinkan}[a.Mode], CalledTile: -1}
+	for i, s := range a.Tiles {
+		t, red := tile(s)
+		if t < 0 {
+			return false
+		}
+		m.Tiles = append(m.Tiles, t)
+		m.ContainRedFive = m.ContainRedFive || red
+		if a.Froms[i] == a.Seat {
+			if mine {
+				if !r.remove(t, red, false) {
+					return false
+				}
+			} else if !r.expose(t) {
+				return false
+			}
+			m.SelfTiles = append(m.SelfTiles, t)
+		} else {
+			if m.CalledTile != -1 || a.Froms[i] < 0 || a.Froms[i] >= r.players {
+				return false
+			}
+			m.CalledTile, m.RedFiveFromOthers = t, red
+			if mine && red {
+				r.p.NumRedFives[t/9]++
+			}
+		}
+	}
+	slices.Sort(m.Tiles)
+	if m.CalledTile < 0 || !validMeld(m.Tiles, a.Mode == 0) {
+		return false
+	}
+	if mine {
+		r.p.Melds = append(r.p.Melds, m)
+	}
+	return true
+}
+
+func (r *round) kan(a action, mine bool) bool {
+	t, red := tile(a.Tile)
+	if t < 0 {
+		return false
+	}
+	switch a.Mode {
+	case 2: // Upgrade an existing pon; only the fourth tile is new.
+		if !mine {
+			return r.expose(t)
+		}
+		for i, m := range r.p.Melds {
+			if m.MeldType == model.MeldTypePon && m.CalledTile == t {
+				red = red || r.onlyRed(t)
+				if !r.remove(t, red, false) {
+					return false
+				}
+				m.MeldType = model.MeldTypeKakan
+				m.Tiles = append(m.Tiles, t)
+				m.SelfTiles = append(m.SelfTiles, t)
+				m.ContainRedFive = m.ContainRedFive || red
+				r.p.Melds[i] = m
+				return true
+			}
+		}
+		return false
+	case 3:
+		m := model.Meld{MeldType: model.MeldTypeAnkan, Tiles: []int{t, t, t, t}}
+		for range 4 {
+			if mine {
+				red = r.onlyRed(t)
+				if !r.remove(t, red, false) {
+					return false
+				}
+				m.ContainRedFive = m.ContainRedFive || red
+			} else if !r.expose(t) {
+				return false
+			}
+		}
+		if mine {
+			r.p.Melds = append(r.p.Melds, m)
+		}
+		return true
+	}
+	return false
+}
+
+func (r *round) onlyRed(t int) bool {
+	return t < 27 && t%9 == 4 && r.red[t/9] > 0 && r.red[t/9] == r.p.HandTiles34[t]
+}

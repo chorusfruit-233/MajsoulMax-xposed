@@ -12,9 +12,12 @@ end)()
 local events = (function()
 @EVENTS@
 end)()
+local panel = (function()
+@PANEL@
+end)()
 local adapter = (function()
 @ADAPTER@
 end)()
 local snapshot, emit = ...
-return adapter(json.decode(snapshot), emit, json, model, appearance, events)
+return adapter(json.decode(snapshot), emit, json, model, appearance, events, panel)
 )maxlua";

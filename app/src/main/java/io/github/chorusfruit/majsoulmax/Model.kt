@@ -49,6 +49,7 @@ val actions = linkedMapOf(
 data class Settings(
     val modSwitch: Boolean = true,
     val helperSwitch: Boolean = false,
+    val panelSwitch: Boolean = false,
     val autoUpdate: Boolean = false,
     val apiUrl: String = "http://127.0.0.1:12121/majsoul",
     val sendMethod: List<String> = methods.keys.toList(),
@@ -57,6 +58,8 @@ data class Settings(
     val showRecords: Boolean = true,
     val rememberChoices: Boolean = true,
 ) {
+    val active: Boolean get() = modSwitch || panelSwitch || helperSwitch
+
     fun endpoint(): URI {
         val u = URI(apiUrl)
         require(u.scheme in listOf("http", "https") && u.host in listOf("localhost", "127.0.0.1", "[::1]") &&

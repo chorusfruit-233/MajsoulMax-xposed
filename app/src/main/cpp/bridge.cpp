@@ -58,7 +58,7 @@ void dispatch(int kind, const char* text, size_t size) {
 int emit(lua_State* state) {
     if (lua.gettop(state) != 2 || lua.type(state, 1) != 3 || lua.type(state, 2) != 4) return 0;
     double kind = lua.tonumber(state, 1);
-    if (!(kind >= 1 && kind <= 4)) return 0;
+    if (!(kind >= 1 && kind <= 5)) return 0;
     size_t length = 0;
     const char* data = lua.tolstring(state, 2, &length);
     dispatch(static_cast<int>(kind), data, length);

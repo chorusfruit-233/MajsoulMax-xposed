@@ -26,23 +26,38 @@
 4. 完全退出并重启游戏。首次识别兼容消息后会出现「已接入游戏数据」提示。没有提示时先检查「设置」中的游戏内状态提示开关、模块作用域和框架日志里的 `MajsoulMax`。
 5. 需要恢复原状时在框架中禁用模块并重启游戏。模块无常驻代理或后台服务器。
 
+## 麻将助手悬浮窗
+
+<img src="docs/assistant-preview.png" alt="在牌局设置中预览悬浮窗" width="265"> <img src="docs/hand-editor.png" alt="点选手牌" width="265">
+
+「牌局」里的**离线试算**无需启动游戏或框架。点「选牌」，从牌面中选 13 或 14 张，再点「试算并预览悬浮窗」。也可以点「输入牌谱」使用 `12334m456p678s557z` 等简写。万、筒、索、字分别用 `m p s z`，赤五用 `0`，副露放在 `#` 后，如 `456p678s55z34m#123m`。试算按四人东场庄家计算，没有牌河或宝牌指示牌。
+
+1. 在允许辅助的练习环境中，打开「概览」或「牌局」里的「麻将助手悬浮窗」，保存更改并重启游戏。**本地装扮和外接助手可以同时关闭。**
+2. 等待开局时显示小条，收到起手牌后自动展开。拖动标题移动，点标题或减号收起，轻点小条可展开。点 × 关闭本次助手，完全重启游戏可恢复。切到其他应用时自动隐藏，无需系统悬浮窗权限。
+3. 13 张时看向听和有效牌，14 张时看切牌建议、备选与切牌后进张。示例中打红中可听二万和五万，扣除已知牌共余 7 枚。进张数按未见牌计算，其中可能包含其他玩家的手牌。
+4. 面板会跟踪吃碰杠、立直、三麻拔北和宝牌。在游戏提供吃碰选项时给出鸣牌参考，对手立直后单列现物或相对低风险牌。四麻听牌时可显示估点，振听、无役和特殊牌型会有提示。所有操作均由玩家自行决定。
+
+计算使用 [EndlessCheng/mahjong-helper 的 util 和 model](https://github.com/EndlessCheng/mahjong-helper/tree/514bb97c5a6d157fa2ed1ac804a53cb9b559d7d0/util)。面板按向听、有效进张等快速排序，使用上游吃碰分析、估点和风险模型，并补充国士无双。排序可能与桌面版的多层改良搜索不同。建议只供标准日麻练习参考，特殊规则、赤牌配置和三麻点数等可能影响结果。
+
+内置助手默认关闭。启用后，适配器只在本地匹配自己的座位，计算引擎收到自己的手牌和已公开的牌局信息。内置助手不启动 HTTP 服务、不发送牌局、不保存牌局记录。重连依赖客户端解码完整开局和后续动作。缺失必要数据时会停用旧建议，等待重新同步或下一局。
+
 ## 功能
 
 - **装扮**　在「主角色」中搜索角色名或皮肤名。输入「一姬 海滩」并选择「一姬 · 海滩派对」可同时换角色和皮肤。「当前皮肤」只列出当前角色可用的装扮。支持星标、隐藏、额外表情和随机角色池。角色列表包含满羁绊、语音相关标记和结局显示。
 - **个人资料**　昵称、称号、加载背景、本地标识、头像框与十套装扮预设。在「添加装扮」中选择头像框、桌布等类别，然后按名称选择固定道具或随机候选。
 - **牌局**　房间、对局、赛事和结算的本地显示，服务器前缀、原昵称和便捷提示。便捷提示可能改变本机显示的场次标签。读取牌谱时可查看并复制各家视角、匿名视角和好友编号。
-- **助手**　只发送勾选的事件到本机麻将助手，支持开局、摸切、鸣牌、立直、和牌以及重连动作合并。默认关闭，地址为 `http://127.0.0.1:12121/majsoul`。只接受回环地址和明确端口，路径可用 `/majsoul` 或 `/`，不跟随重定向。启动助手时请确认协议和端口一致。[上游 HTTP 服务](https://github.com/EndlessCheng/mahjong-helper/blob/master/server.go) 的根路径用于天凤。HTTP 需客户端允许，HTTPS 需证书受系统信任。
+- **外接助手 · HTTP**　只发送勾选的事件到本机麻将助手，支持开局、摸切、鸣牌、立直、和牌以及重连动作合并。默认关闭，地址为 `http://127.0.0.1:12121/majsoul`。只接受回环地址和明确端口，路径可用 `/majsoul` 或 `/`，不跟随重定向。启动助手时请确认协议和端口一致。[上游 HTTP 服务](https://github.com/EndlessCheng/mahjong-helper/blob/master/server.go) 的根路径用于天凤。HTTP 需客户端允许，HTTPS 需证书受系统信任。
 - **备份与更新**　通过系统文件选择器导入、导出 JSON，支持旧版 `settings.mod.json` 和 `settings.json` 的相关字段。不会导入代理和令牌，也不会因为导入文件自动启用网络功能。资源索引可手动更新，或启用打开设置应用时每天检查一次。只下载并校验 [MajsoulData](https://github.com/Avenshy/MajsoulData) 的 `max_data.yaml`，不下载可执行脚本。
 
 ### 与旧版的差异
 
 - 设置应用保存的配置通过框架同步。开启「记住游戏内选择」后，已识别的装扮选择按客户端保存在本地，重新应用模块配置会覆盖这些选择。建议在模块设置中选装扮。游戏内操作仍按正常流程发往服务器，未拥有的选项可能被拒绝。模块不替换登录心跳、不伪造奖励成功响应，也不拦截任何账号安全校验。
 - 原版的加载公告由本机状态提示替代。协议解析交给游戏本身，模块不再提供代理端口、`/ping`、线路配置或跨平台二进制。
-- 助手在修改显示前接收选定事件。两种登录方式共用响应类型，仅发送玩家 ID。好友和牌谱列表只发送数量，牌局事件可能包含座位 ID 和已显示的手牌。不会发送完整登录响应、凭证或原始网络帧。重连时依赖客户端继续解码各个动作，无法从未解码的数据恢复动作。
+- 外接助手在修改显示前接收选定事件。两种登录方式共用响应类型，仅发送玩家 ID。好友和牌谱列表只发送数量，牌局事件可能包含座位 ID 和已显示的手牌。不会发送完整登录响应、凭证或原始网络帧。重连时依赖客户端继续解码各个动作，无法从未解码的数据恢复动作。
 
 ## 构建
 
-使用 JDK 21、Android SDK Platform 37.0、Build Tools 37.0.0、NDK 29.0.14206865 和 CMake 3.22.1。设置 `ANDROID_HOME` 或在未跟踪的 `local.properties` 中指定 `sdk.dir`，然后在仓库根目录运行以下命令。
+使用 JDK 21、Go 1.26、Android SDK Platform 37.0、Build Tools 37.0.0、NDK 29.0.14206865 和 CMake 3.22.1。确保 `go` 位于 PATH 中，首次构建会按 `helper/go.mod` 和 `helper/go.sum` 下载并校验依赖。设置 `ANDROID_HOME` 或在未跟踪的 `local.properties` 中指定 `sdk.dir`，然后在仓库根目录运行以下命令。
 
 ```sh
 sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "ndk;29.0.14206865" "cmake;3.22.1"
@@ -54,11 +69,12 @@ python3 tools/verify_apk.py app/build/outputs/apk/*/*.apk
 
 ### 开发和验证
 
-`app/src/main/java` 负责框架入口、设置和事件投递。`app/src/main/cpp` 通过原生入口在 ToLua 更新线程上安装内置适配器。`app/src/main/lua` 保存本地显示规则和助手过滤器。支持的客户端应在 ToLua 中提供 protobuf-lua 的消息类。缺少接口时会跳过对应功能。
+`helper/` 负责本机牌局状态与计算，以 JNI 动态库随 APK 打包。`app/src/main/java` 负责框架入口、设置、事件投递和浮窗。`app/src/main/cpp` 通过原生入口在 ToLua 更新线程上安装内置适配器。`app/src/main/lua` 保存本地显示规则和助手过滤器。支持的客户端应在 ToLua 中提供 protobuf-lua 的消息类。缺少接口时会跳过对应功能。
 
 Linux 上的额外测试需要 Lua 5.1 及其开发头文件、CMake、C++17、pkg-config、Python 3、protobuf 和 PyYAML。`check_tolua.py` 从固定版本下载并校验开源 ToLua 源文件和测试用协议描述，在临时目录编译。测试无需游戏账号。
 
 ```sh
+(cd helper && go test ./... && go vet ./...)
 lua5.1 app/src/test/lua/test.lua
 cmake -S app/src/main/cpp -B build/host
 cmake --build build/host
@@ -68,8 +84,10 @@ python3 tools/check_tolua.py
 
 角色、皮肤、称号、背景和道具名称随应用提供，可离线使用。角色支持简繁中文及其他语言的名称搜索。资源索引比应用更新时，尚无名称的新选项会暂时隐藏，旧配置中对应的选择会保留并显示「名称待更新」。
 
-执行 `python3 tools/update_catalog.py` 可从同一发行标签刷新内置索引、版本和 `wardrobe_names.json`，执行后应重跑测试。CI 检查 APK 内的 API 声明、作用域、DEX 入口、ARM 库和 ELF 对齐。
+执行 `python3 tools/update_catalog.py` 可从同一发行标签刷新内置索引、版本和 `wardrobe_names.json`，执行后应重跑测试。Linux 下的 Robolectric 用例会调用由相同源码构建的宿主 JNI 库。CI 检查 APK 内的 API 声明、作用域、DEX 入口、许可、两套 ARM 库和 ELF 对齐。
 
 ## 许可与致谢
 
 沿用本仓库的 [GPL-3.0 许可证](LICENSE)。感谢 [MajsoulMax-rs](https://github.com/Xerxes-2/MajsoulMax-rs)、[MajsoulMax](https://github.com/Avenshy/MajsoulMax)、[libxposed](https://github.com/libxposed/api)、[ToLua](https://github.com/topameng/tolua) 和 [mahjong-helper](https://github.com/EndlessCheng/mahjong-helper)。内嵌的 [json.lua 0.1.2](https://github.com/rxi/json.lua) 保留原 MIT 许可声明。
+
+打包的 [mahjong-helper](app/src/main/assets/licenses/mahjong-helper.txt) 遵循 MIT 许可。[Go 运行时许可](app/src/main/assets/licenses/go.txt)一并附在 APK 的 `assets/licenses/` 目录。

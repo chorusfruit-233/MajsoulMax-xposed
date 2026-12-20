@@ -79,7 +79,7 @@ def descriptors(schema):
     names = set(json.loads((ASSETS / "settings.json").read_text())["sendAction"])
     names.discard("ActionLiqi")
     names.add("ActionFillAwaitingTiles")
-    for path in ["appearance.lua", "events.lua"]:
+    for path in ["appearance.lua", "events.lua", "panel.lua"]:
         code = (SRC / "main/lua" / path).read_text()
         names.update(re.findall(r"(?:choices|routes|handlers)\.(\w+)", code))
     for name in sorted(names):
@@ -101,7 +101,7 @@ def main():
                        cwd=work, check=True)
 
         settings = json.loads((ASSETS / "settings.json").read_text())
-        settings.update(showRecords=True, rememberChoices=True, helperSwitch=True)
+        settings.update(showRecords=True, rememberChoices=True, helperSwitch=True, panelSwitch=True)
         profile = json.loads((ASSETS / "settings.mod.json").read_text())
         profile["nickname"] = "local"
         catalog = yaml.safe_load((ASSETS / "max_data.yaml").read_text())

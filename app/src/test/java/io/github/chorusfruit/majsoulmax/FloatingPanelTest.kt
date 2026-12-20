@@ -1,0 +1,168 @@
+package io.github.chorusfruit.majsoulmax
+
+import android.os.Looper
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.widget.TextView
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.core.view.descendants
+import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "zh-rCN-w390dp-h840dp-xhdpi")
+class FloatingPanelTest {
+    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+    private val root get() = compose.activity.window.decorView as ViewGroup
+    private fun text(value: String) = root.descendants.filterIsInstance<TextView>().firstOrNull { it.text == value }
+    private fun control(name: String) = root.descendants.first { it.contentDescription == name }
+
+    private fun waitFor(check: () -> Boolean) {
+        compose.waitUntil(15000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            check()
+        }
+        compose.waitForIdle()
+    }
+
+    private fun ready(): MaxApp {
+        val app = compose.activity.application as MaxApp
+        waitFor { app.snapshot != null }
+        return app
+    }
+
+    @Test fun tilePickerCountsRedFivesAndValidatesHandSize() {
+        ready()
+        compose.onNodeWithText("牌局").performClick()
+        compose.onNodeWithText("选牌").performScrollTo().performClick()
+        compose.onNodeWithText("已选 14 张").assertExists()
+        compose.onNodeWithContentDescription("移除中").performClick()
+        compose.onNodeWithText("已选 13 张").assertExists()
+        compose.onNodeWithText("使用手牌").assertIsEnabled()
+        compose.onNodeWithContentDescription("加入赤五万").performClick()
+        compose.onNodeWithText("已选 14 张").assertExists()
+        compose.onNodeWithText("清空").performClick()
+        compose.onNodeWithText("使用手牌").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("加入赤五万").performClick()
+        compose.onNodeWithContentDescription("加入赤五万").assertIsNotEnabled()
+        repeat(3) { compose.onNodeWithContentDescription("加入五万").performClick() }
+        compose.onNodeWithContentDescription("加入五万").assertIsNotEnabled()
+        compose.onNodeWithText("示例").performClick()
+        compose.onNodeWithContentDescription("移除中").performClick()
+        compose.onNodeWithText("使用手牌").performClick()
+        compose.onNodeWithContentDescription("中").assertDoesNotExist()
+    }
+
+    @Test fun settingsPreviewRunsNativeAnalysisWithoutAFrameworkOrHttp() {
+        assumeTrue(System.getProperty("os.name") == "Linux")
+        val app = ready()
+        // Exercise the production Kotlin -> JNI -> Go -> Kotlin path.
+        assertTrue(MahjongEngine.practice("123m").invalid)
+        assertEquals("打 红中", MahjongEngine.practice("123m456p678s55z34m7z").heading)
+        compose.onNodeWithText("牌局").performClick()
+        compose.onNodeWithText("试算并预览悬浮窗").performScrollTo().performClick()
+        waitFor { text("打 红中") != null }
+        compose.runOnIdle {
+            assertNotNull(text("二万×3  五万×4"))
+            assertNotNull(text("进张   2 种 · 7 枚"))
+            assertFalse(app.draft.settings.panelSwitch)
+            assertFalse(app.draft.settings.helperSwitch)
+            control("关闭面板").performClick()
+            assertNull(text("打 红中"))
+        }
+        compose.onNodeWithText("麻将助手悬浮窗").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertTrue(app.draft.settings.panelSwitch)
+            assertFalse(app.draft.settings.helperSwitch)
+        }
+    }
+
+    @Test fun panelOnlyReceivesPrivateEventsAndFollowsTheForegroundWindow() {
+        assumeTrue(System.getProperty("os.name") == "Linux")
+        val app = ready()
+        val config = Config(settings = Settings(modSwitch = false, panelSwitch = true, showRecords = false))
+        val events = GameEvents(app, app.snapshot!!.copy(config = config))
+        val start = """{"name":"start","self":1,"players":4,"dealer":0,"wind":0,
+            "tiles":["1m","2m","3m","4p","5p","6p","6s","7s","8s","5z","5z","3m","4m"]}""".toByteArray()
+        compose.runOnIdle {
+            events.onActivityResumed(compose.activity)
+            events.onActivityResumed(compose.activity)
+            assertNotNull(text("●  等待开局"))
+            events.accept(1, start)
+            assertNull(text("听牌"))
+            events.accept(5, start)
+            events.accept(5, """{"name":"draw","seat":1,"tile":"7z"}""".toByteArray())
+        }
+        waitFor { text("打 红中") != null }
+        compose.runOnIdle {
+            assertNotNull(text("二万×3  五万×4"))
+            events.onActivityPaused(compose.activity)
+            assertNull(text("打 红中"))
+            events.onActivityResumed(compose.activity)
+            assertNotNull(text("打 红中"))
+            events.accept(5, """{"name":"end"}""".toByteArray())
+        }
+        waitFor { text("●  本局结束") != null }
+        compose.runOnIdle {
+            text("●  本局结束")!!.performClick()
+            control("关闭面板").performClick()
+            events.onActivityResumed(compose.activity)
+            assertNull(text("本局结束"))
+            app.unregisterActivityLifecycleCallbacks(events)
+        }
+    }
+
+    @Test fun dragClampCollapseAndClose() {
+        ready()
+        val panel = FloatingPanel()
+        val before = root.childCount
+        compose.runOnIdle {
+            panel.show(Advice("打 红中", context = "南一局", metric = "听牌"))
+            panel.attach(compose.activity)
+        }
+        compose.waitForIdle()
+        compose.runOnIdle {
+            assertEquals(before + 1, root.childCount)
+            val box = root.getChildAt(before)
+            assertTrue(box.width in 1 until root.width && box.height in 1 until root.height)
+            val handle = text("●  麻将助手  ·  南一局")!!
+            fun touch(action: Int, pos: Float) {
+                val e = MotionEvent.obtain(10, 20, action, pos, pos, 0)
+                handle.dispatchTouchEvent(e)
+                e.recycle()
+            }
+            val initial = box.x
+            touch(MotionEvent.ACTION_DOWN, 20f)
+            touch(MotionEvent.ACTION_MOVE, 5000f)
+            touch(MotionEvent.ACTION_UP, 5000f)
+            assertTrue(box.x > initial)
+            assertTrue(box.x + box.width <= root.width && box.y + box.height <= root.height)
+            assertTrue(control("收起面板").performClick())
+            assertEquals(View.GONE, control("关闭面板").visibility)
+            assertNotNull(text("●  打 红中"))
+        }
+        compose.waitForIdle()
+        compose.runOnIdle {
+            val box = root.getChildAt(before)
+            assertTrue(box.x + box.width <= root.width && box.y + box.height <= root.height)
+            text("●  打 红中")!!.performClick()
+            assertEquals(View.VISIBLE, control("关闭面板").visibility)
+            control("关闭面板").performClick()
+            panel.attach(compose.activity)
+            assertEquals(before, root.childCount)
+        }
+    }
+}

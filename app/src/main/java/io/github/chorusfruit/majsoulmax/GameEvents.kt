@@ -67,13 +67,14 @@ internal class LocalHelper(private val settings: Settings) {
 internal class GameEvents(private val app: Application, private val snapshot: Snapshot) :
     Application.ActivityLifecycleCallbacks {
     private val settings = snapshot.config.settings
+    private val assistant = if (settings.panelSwitch) TableAssistant() else null
     private val helper = if (settings.helperSwitch) LocalHelper(settings) else null
     private val main = Handler(Looper.getMainLooper())
     private val local by lazy { app.getSharedPreferences("io.github.chorusfruit.majsoulmax.choices", Context.MODE_PRIVATE) }
     private var current = WeakReference<Activity>(null)
 
     init {
-        if (settings.modSwitch && settings.showRecords) app.registerActivityLifecycleCallbacks(this)
+        if (assistant != null || settings.modSwitch && settings.showRecords) app.registerActivityLifecycleCallbacks(this)
     }
 
     fun withLocalChoices(): Config {
@@ -100,11 +101,15 @@ internal class GameEvents(private val app: Application, private val snapshot: Sn
                 main.post { showRecord(data.decodeToString()) }
             }
             4 -> if (data.size <= 160) status(data.decodeToString())
+            5 -> if (data.size <= LocalHelper.MAX_EVENT) assistant?.enqueue(data)
         }
     }
 
     fun status(message: String) {
         Log.i(TAG, message)
+        if (assistant != null && (message == "当前框架未启用原生模块接口" || message == "没有找到兼容的 ToLua 消息接口")) {
+            main.post { assistant.panel.show(Advice("未接入游戏", note = message, idle = true)) }
+        }
         if (settings.showStatus) main.post { Toast.makeText(app, "雀魂 Max · $message", Toast.LENGTH_SHORT).show() }
     }
 
@@ -121,11 +126,20 @@ internal class GameEvents(private val app: Application, private val snapshot: Sn
             }.show()
     }
 
-    override fun onActivityResumed(activity: Activity) { current = WeakReference(activity) }
-    override fun onActivityPaused(activity: Activity) { if (current.get() === activity) current.clear() }
+    override fun onActivityResumed(activity: Activity) {
+        current = WeakReference(activity)
+        assistant?.panel?.attach(activity)
+    }
+
+    override fun onActivityPaused(activity: Activity) {
+        if (current.get() === activity) {
+            assistant?.panel?.detach()
+            current.clear()
+        }
+    }
     override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
     override fun onActivityStarted(activity: Activity) = Unit
     override fun onActivityStopped(activity: Activity) = Unit
     override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
-    override fun onActivityDestroyed(activity: Activity) = Unit
+    override fun onActivityDestroyed(activity: Activity) = onActivityPaused(activity)
 }

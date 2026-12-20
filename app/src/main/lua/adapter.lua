@@ -1,6 +1,6 @@
 -- A ToLua protobuf-lua message exposes its methods on the class metatable.
 -- Operate after successful parsing and return every value from the host unchanged.
-return function(snapshot, emit, json, M, appearance, events)
+return function(snapshot, emit, json, M, appearance, events, panelEvents)
     local settings = snapshot.config.settings
     local draw, choices, observe = {}, {}, nil
     if settings.modSwitch then
@@ -13,9 +13,10 @@ return function(snapshot, emit, json, M, appearance, events)
     end
     if not settings.rememberChoices then choices = {} end
     local helper = events(settings, M, emit, json)
+    local panel = settings.panelSwitch and panelEvents(M, emit, json) or {}
     local seen, registered, targets = {}, {}, {}
     local announced, warned = false, false
-    for _, map in ipairs({draw, choices, helper}) do
+    for _, map in ipairs({draw, choices, helper, panel}) do
         for name in pairs(map) do targets[name] = true end
     end
 
@@ -29,6 +30,10 @@ return function(snapshot, emit, json, M, appearance, events)
     local function received(name, obj)
         local err = M.optional(obj, "error")
         if err and err.code and err.code ~= 0 then return end
+        if panel[name] and not pcall(panel[name], obj) then
+            emit(5, '{"name":"sync"}')
+            warning()
+        end
         if helper[name] and not pcall(helper[name], obj) then warning() end
         if draw[name] then draw[name](obj) end
         if not announced then

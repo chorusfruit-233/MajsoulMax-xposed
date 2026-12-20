@@ -21,6 +21,16 @@ internal fun GamePage(app: MaxApp) {
     val s = app.draft.settings
     fun profile(new: Profile) { app.draft = app.draft.copy(profile = new) }
     fun settings(new: Settings) { app.draft = app.draft.copy(settings = new) }
+    Section("内置麻将助手") {
+        Toggle("麻将助手悬浮窗", s.panelSwitch, "显示切牌建议、向听、进张和防守参考。") {
+            settings(s.copy(panelSwitch = it))
+        }
+        Caption("使用 mahjong-helper 在本机计算。保存后重启游戏，拖动标题可移动，轻点收起或展开。关闭后重启游戏可恢复。",
+            Modifier.padding(bottom = 10.dp))
+        DividerLine()
+        Practice()
+    }
+    Caption("仅供练习。第三方辅助可能违反游戏规则，请留意账号风险。")
     Section("牌桌显示") {
         Toggle("便捷提示", p.hintSwitch, "部分场次的本地房间标签也会改变") { profile(p.copy(hintSwitch = it)) }
         DividerLine()
@@ -32,7 +42,7 @@ internal fun GamePage(app: MaxApp) {
         DividerLine()
         Toggle("牌谱视角", s.showRecords, "读入牌谱时显示各家链接和好友信息") { settings(s.copy(showRecords = it)) }
     }
-    Section("本机麻将助手") {
+    Section("外接助手 · HTTP") {
         Toggle("发送牌局事件", s.helperSwitch, "需另行启动本机助手。可能包含玩家 ID、座位和已显示的牌局数据。") {
             settings(s.copy(helperSwitch = it))
         }
@@ -44,7 +54,7 @@ internal fun GamePage(app: MaxApp) {
         Filters("消息类型", methods, s.sendMethod) { settings(s.copy(sendMethod = it)) }
         Filters("牌局动作", actions, s.sendAction) { settings(s.copy(sendAction = it)) }
     }
-    Caption("助手只接收筛选后的数据。两种登录方式使用同一返回类型，任一启用时都会发送自己的玩家 ID。")
+    Caption("外接助手只接收筛选后的数据。两种登录方式使用同一返回类型，任一启用时都会发送自己的玩家 ID。")
 }
 
 @Composable

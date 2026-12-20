@@ -15,14 +15,15 @@ end
 local config = read("config.json")
 local pb = require("protobuf.protobuf")
 local descriptors = read("desc.json")
-local received, choices, records = {}, {}, {}
+local received, choices, records, localFeed = {}, {}, {}, {}
 local function emit(kind, data)
+    if kind == 5 then localFeed[#localFeed+1] = json.decode(data) end
     if kind == 4 then assert(data == "已接入游戏数据", data) end
     if kind == 1 then received[#received+1] = json.decode(data) end
     if kind == 2 then choices[#choices+1] = json.decode(data) end
     if kind == 3 then records[#records+1] = data end
 end
-local tick = adapter(config, emit, json, M, appearance, events)
+local tick = adapter(config, emit, json, M, appearance, events, dofile(dir .. "panel.lua"))
 tick()
 local classes = {}
 for _, d in pairs(descriptors) do
@@ -192,6 +193,45 @@ for _, name in ipairs(config.config.settings.sendAction) do
     end
 end
 
+-- Real typed fields, including a zero-valued dealer, concealed draws,
+-- a player's legal operations, nested riichi and a reconnect batch.
+roundtrip("ResAuthGame", function(m)
+    for _, id in ipairs({900, 123, 222, 333}) do m.seat_list:append(id) end
+end)
+local function initial(m)
+    for _, t in ipairs({"1m","2m","3m","4p","5p","6p","6s","7s","8s","5z","5z","3m","4m"}) do
+        m.tiles:append(t)
+    end
+    m.doras:append("4s")
+    m.left_tile_count = 69
+end
+roundtrip("ActionNewRound", initial)
+local start = localFeed[#localFeed]
+assert(start.name=="start" and start.self==1 and start.dealer==0 and start.players==4 and #start.tiles==13)
+assert(start.doras[1]=="4s" and not start.md5 and not start.account_id)
+roundtrip("ActionDealTile", function(m) m.seat, m.tile=2, "7z" end)
+assert(not localFeed[#localFeed].tile)
+roundtrip("ActionDiscardTile", function(m)
+    m.seat, m.tile, m.is_liqi = 0, "2m", true
+    m.operation.seat = 1
+    m.operation.operation_list:add().type = 9
+    local chi = m.operation.operation_list:add()
+    chi.type = 2
+    chi.combination:append("3m|4m")
+    chi.combination:append("unrelated")
+end)
+local discard = localFeed[#localFeed]
+assert(discard.name=="discard" and discard.tile=="2m" and discard.self==1 and discard.ron and discard.riichi)
+assert(#discard.calls==1 and discard.calls[1]=="3m|4m")
+roundtrip("ActionDealTile", function(m) m.seat, m.tile, m.liqi.seat=1, "7z", 0 end)
+assert(localFeed[#localFeed].tile=="7z" and localFeed[#localFeed].reach==0)
+roundtrip("ResSyncGame", function(m)
+    local a = m.game_restore.actions:add()
+    a.name, a.data = "ActionNewRound", "opaque"
+end)
+assert(localFeed[#localFeed].name=="sync")
+roundtrip("ActionNewRound", initial)
+assert(localFeed[#localFeed].name=="restore" and localFeed[#localFeed].actions[1].tiles[1]=="1m")
 local types = 0
 for _ in pairs(classes) do types = types + 1 end
 print("ToLua protobuf-lua integration OK", types, "types", #c.characters, "characters", #c.skins, "skins",

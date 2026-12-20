@@ -34,6 +34,18 @@ class ConfigTest {
         assertEquals(40012501, defaultSkin(20000125))
         assertEquals(defaults, json.decodeFromString<Snapshot>(json.encodeToString(defaults)))
         assertFalse(defaults.config.settings.helperSwitch)
+        assertFalse(defaults.config.settings.panelSwitch)
+    }
+
+    @Test fun floatingPanelIsIndependentOfTheLegacyHelperAndWardrobe() {
+        val old = json.decodeFromString<Settings>("""{"modSwitch":false,"helperSwitch":false}""")
+        assertFalse(old.panelSwitch)
+        assertFalse(old.active)
+        val panel = old.copy(panelSwitch = true, sendMethod = emptyList(), sendAction = emptyList())
+        assertTrue(panel.active)
+        val restored = defaults.config.importData(json.encodeToString(Config(settings = panel)))
+        assertEquals(panel, restored.settings)
+        assertFalse(restored.settings.helperSwitch)
     }
 
     @Test fun truncatedOrMalformedDataIsRejected() {

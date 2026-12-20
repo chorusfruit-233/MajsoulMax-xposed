@@ -4,6 +4,13 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
+abstract class BuildHelper : Exec() {
+    @get:OutputDirectory abstract val libraries: DirectoryProperty
+}
+val helperSources = rootProject.layout.projectDirectory.dir("helper")
+val architectures = mapOf("arm64-v8a" to "aarch64-linux-android", "armeabi-v7a" to "armv7a-linux-androideabi")
+val minimumApi = 26
+
 android {
     namespace = "io.github.chorusfruit.majsoulmax"
     compileSdk = 37
@@ -11,12 +18,12 @@ android {
     ndkVersion = "29.0.14206865"
 
     defaultConfig {
-        minSdk = 26
+        minSdk = minimumApi
         targetSdk = 37
-        versionCode = 10001
-        versionName = "1.0.0-test.2"
+        versionCode = 10002
+        versionName = "1.0.0-test.3"
         ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            abiFilters += architectures.keys
         }
     }
 
@@ -37,6 +44,36 @@ android {
     testOptions.unitTests.isIncludeAndroidResources = true
 }
 
+// Build an ordinary JNI library with the same NDK and minimum API as the native module.
+// Load this library only on first use.
+val ndkRoot = androidComponents.sdkComponents.ndkDirectory
+val helperTasks = architectures.map { (abi, compiler) ->
+    tasks.register<BuildHelper>("buildMahjongHelper" + abi.replace("-", "")) {
+        libraries.set(layout.buildDirectory.dir("generated/helper/$abi/jniLibs"))
+        val output = libraries.file("$abi/libmahjonghelper.so")
+        inputs.dir(helperSources)
+        inputs.property("androidApi", minimumApi)
+        inputs.property("ndk", android.ndkVersion!!)
+        workingDir(helperSources)
+        environment("CGO_ENABLED", "1")
+        environment("GOOS", "android")
+        environment("GOARCH", if (abi == "arm64-v8a") "arm64" else "arm")
+        if (abi == "armeabi-v7a") environment("GOARM", "7")
+        doFirst {
+            val host = ndkRoot.get().asFile.resolve("toolchains/llvm/prebuilt").listFiles()!!.single { it.isDirectory }
+            val suffix = if (host.name.startsWith("windows")) ".cmd" else ""
+            environment("CC", host.resolve("bin/$compiler$minimumApi-clang$suffix").absolutePath)
+        }
+        commandLine("go", "build", "-mod=readonly", "-buildmode=c-shared", "-trimpath", "-buildvcs=false",
+            "-ldflags=-s -w -extldflags=-Wl,-z,max-page-size=16384,-soname,libmahjonghelper.so", "-o", output.get().asFile, ".")
+    }
+}
+androidComponents.onVariants { variant ->
+    helperTasks.forEach { task ->
+        variant.sources.jniLibs?.addGeneratedSourceDirectory(task, BuildHelper::libraries)
+    }
+}
+
 dependencies {
     compileOnly("io.github.libxposed:api:102.0.0")
     implementation("io.github.libxposed:service:102.0.0")
@@ -50,4 +87,24 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.18.1")
     testImplementation("androidx.compose.ui:ui-test-junit4")
+}
+
+// Exercise the actual JNI boundary from the Linux Robolectric test process.
+if (System.getProperty("os.name") == "Linux") {
+    val hostDir = layout.buildDirectory.dir("helper/host")
+    val hostHelper = tasks.register<Exec>("buildHostHelper") {
+        val include = file(System.getProperty("java.home")).resolve("include")
+        val output = hostDir.map { it.file("libmahjonghelper.so") }
+        inputs.dir(helperSources)
+        outputs.file(output)
+        workingDir(helperSources)
+        environment("CGO_ENABLED", "1")
+        environment("CGO_CFLAGS", "\"-I$include\" \"-I$include/linux\"")
+        commandLine("go", "build", "-mod=readonly", "-tags", "helperjni", "-buildmode=c-shared",
+            "-trimpath", "-buildvcs=false", "-o", output.get().asFile, ".")
+    }
+    tasks.withType<Test>().configureEach {
+        dependsOn(hostHelper)
+        systemProperty("java.library.path", hostDir.get().asFile.absolutePath)
+    }
 }

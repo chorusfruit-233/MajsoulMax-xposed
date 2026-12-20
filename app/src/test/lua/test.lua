@@ -5,6 +5,7 @@ local M = dofile(dir.."model.lua")
 local appearance = dofile(dir.."appearance.lua")
 local events = dofile(dir.."events.lua")
 local adapter = dofile(dir.."adapter.lua")
+local panel = dofile(dir.."panel.lua")
 local n = 0
 local function test(name, fn)
     fn()
@@ -31,7 +32,7 @@ local function fixture()
 end
 
 local function sink()
-    local data = {{},{},{},{}}
+    local data = {{},{},{},{},{}}
     return data, function(kind, text)
         data[kind][#data[kind]+1] = text
     end
@@ -230,6 +231,55 @@ test("protobuf repeated fields keep typed containers", function()
     routes.ResCharacterInfo(c)
     routes.ResCharacterInfo(c)
     assert(#c.characters==2 and #c.skins==4 and c.characters[1].skin==400101)
+end)
+
+test("private overlay does not enable forwarding or retain identity data", function()
+    local s, data, emit = fixture(), sink()
+    local settings = s.config.settings
+    settings.panelSwitch, settings.modSwitch, settings.helperSwitch = true, false, false
+    settings.sendAction, settings.sendMethod = {}, {}
+    local msg = {}
+    for _,name in ipairs({"ResLogin","ResAuthGame","ActionNewRound","ActionDealTile","ActionDiscardTile"}) do
+        local cls = {}
+        msg[name] = setmetatable(cls,{type=cls,__call=function() end, ParseFromString=function() return true end})
+    end
+    package.loaded.lq_private_pb = msg
+    local tick = adapter(s, emit, json, M, appearance, events, panel)
+    tick()
+    local function parse(name, obj)
+        assert(getmetatable(msg[name]).ParseFromString(obj))
+        return json.decode(data[5][#data[5]])
+    end
+    parse("ResLogin",{account_id=71234567,access_token="private"})
+    parse("ResAuthGame",{seat_list={41234567,71234567,31234567},players={{nickname="private"}}})
+    local a = parse("ActionNewRound",{tiles={"3m"},dora="5p",tiles1={"private"},md5="private",ju=1})
+    assert(a.name=="start" and a.players==3 and a.self==1 and a.doras[1]=="5p" and not a.tiles1)
+    local b = parse("ActionDealTile",{seat=2,tile="private"})
+    assert(not b.tile)
+    local c = parse("ActionDiscardTile",{seat=0,tile="6s",is_liqi=true,operation={seat=1,
+        operation_list={{type=9}}}})
+    assert(c.ron and c.riichi and c.tile=="6s")
+    local text = table.concat(data[5])
+    assert(not text:find("1234567") and not text:find("private") and #data[1]==0 and #data[2]==0)
+    package.loaded.lq_private_pb = nil
+end)
+
+test("panel restore waits for typed callbacks and supersedes incomplete batches", function()
+    local data, emit = sink()
+    local routes = panel(M,emit,json)
+    routes.ResSyncGame({game_restore={actions={
+        {name="ActionNewRound",data={tiles={"2m"}}},
+        {name="ActionDiscardTile",data="opaque"},
+        {name="ActionDealTile",data={seat=2,tile="5p"}}}}})
+    assert(#data[5]==1 and json.decode(data[5][1]).name=="sync")
+    routes.ActionDiscardTile({seat=0,tile="5s"})
+    local a = json.decode(data[5][2])
+    assert(a.name=="restore" and #a.actions==3 and a.actions[2].tile=="5s")
+    routes.ResSyncGame({game_restore={actions={{name="ActionDealTile",data="opaque"}}}})
+    routes.ActionNewRound({tiles={"3m"}})
+    assert(json.decode(data[5][4]).name=="start")
+    routes.ResSyncGame({is_end=true})
+    assert(json.decode(data[5][5]).name=="end")
 end)
 
 print("1.."..n)
