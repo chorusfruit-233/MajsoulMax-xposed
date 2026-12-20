@@ -18,7 +18,7 @@ Offline tests use upstream ToLua and synthetic messages. A live game session wit
 
 1. Install the debug APK or a release APK signed with your own key. Export settings before switching signing keys.
 2. Enable the module in the framework and select the installed game package. Open the settings app and check the version and scope on **概览**.
-3. Choose the character, matching skin, favorites, hidden characters, random pairs, title, loading screens, local alias and up to ten decoration presets on **装扮**. Slot 5 selects an avatar frame. The display catalog also covers bond and voice flags, endings and optional emoji.
+3. Choose the character, matching skin, favorites, hidden characters, random pairs, title, loading screens, local alias and up to ten decoration presets on **装扮**. Search for a character or skin under **主角色**. Choosing a combined result sets both at once. **当前皮肤** lists only the current character’s skins. Choose a category such as avatar frames under **添加装扮**, then select an item by name. The display catalog also covers bond and voice flags, endings and optional emoji.
 4. On **牌局**, configure server labels, local nickname display, hints, replay perspectives and the optional loopback helper. Enabling hints may change local room labels.
 5. Tap **保存更改** to save. Restart the game completely after synchronization. The first compatible message triggers **已接入游戏数据**. Check the framework logs for `MajsoulMax` if this never happens. To undo the changes, disable the module and restart the game.
 
@@ -52,7 +52,9 @@ ctest --test-dir build/host --output-on-failure
 python3 tools/check_tolua.py
 ```
 
-Run `python3 tools/update_catalog.py` to refresh the bundled IDs and version. Re-run the tests after any update.
+The offline name index ships with the app. If a newer catalog includes entries without names, the picker hides them until a name is available. Existing selections are preserved and shown as **名称待更新**.
+
+Run `python3 tools/update_catalog.py` to refresh the bundled catalog, version and `wardrobe_names.json` from the same release tag. Re-run the tests after any update.
 
 ## License
 

@@ -40,6 +40,10 @@ def verify(apk):
         names = z.namelist()
         check(len(names) == len(set(names)), "Duplicate ZIP entry")
 
+        names_file = "wardrobe_names.json"
+        bundled = pathlib.Path(__file__).resolve().parents[1] / "app/src/main/assets" / names_file
+        check(z.read("assets/" + names_file) == bundled.read_bytes(), "Wrong offline wardrobe names")
+
         def resource(path):
             return z.read("META-INF/xposed/" + path).decode().strip()
 

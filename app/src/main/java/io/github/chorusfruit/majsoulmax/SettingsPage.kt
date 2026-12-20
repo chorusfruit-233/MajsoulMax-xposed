@@ -30,7 +30,7 @@ internal fun GamePage(app: MaxApp) {
             profile(p.copy(antiNicknameCensorship = it))
         }
         DividerLine()
-        Toggle("牌谱视角", s.showRecords, "读入牌谱时显示各家链接和好友编号") { settings(s.copy(showRecords = it)) }
+        Toggle("牌谱视角", s.showRecords, "读入牌谱时显示各家链接和好友信息") { settings(s.copy(showRecords = it)) }
     }
     Section("本机麻将助手") {
         Toggle("发送牌局事件", s.helperSwitch, "需另行启动本机助手。可能包含玩家 ID、座位和已显示的牌局数据。") {
@@ -80,7 +80,7 @@ internal fun SettingsPage(app: MaxApp, catalog: Catalog) {
                 }
                 app.draft = app.draft.importData(raw)
                 app.message = "已载入，请检查后保存更改"
-            }.onFailure { app.message = "导入失败，请检查 JSON 格式、编号和本机地址" }
+            }.onFailure { app.message = "导入失败，请检查 JSON 格式、装扮选择和本机地址" }
         }
     }
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->

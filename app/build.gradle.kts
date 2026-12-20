@@ -13,8 +13,8 @@ android {
     defaultConfig {
         minSdk = 26
         targetSdk = 37
-        versionCode = 10000
-        versionName = "1.0.0"
+        versionCode = 10001
+        versionName = "1.0.0-test.2"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }

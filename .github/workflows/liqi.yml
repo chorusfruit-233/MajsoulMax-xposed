@@ -24,4 +24,5 @@ jobs:
           base: android-libxposed-102
           add-paths: |
             app/src/main/assets/max_data.yaml
+            app/src/main/assets/wardrobe_names.json
             app/src/main/assets/settings.json

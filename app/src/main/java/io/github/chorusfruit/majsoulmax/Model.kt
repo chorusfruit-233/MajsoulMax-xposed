@@ -103,7 +103,7 @@ data class Profile(
     fun normalized(): Profile {
         defaultSkin(mainChar)
         require(nickname.length <= 64 && nickname.none(Char::isISOControl)) { "昵称过长或含控制字符" }
-        require(title >= 0 && verified >= 0 && loadingBg.all { it > 0 }) { "称号、标识或背景编号无效" }
+        require(title >= 0 && verified >= 0 && loadingBg.all { it > 0 }) { "称号、标识或背景无效" }
         require(viewsPresets.size <= 10) { "最多支持 10 套装扮" }
         val presets = List(10) { i ->
             val list = viewsPresets.getOrNull(i).orEmpty()
@@ -111,7 +111,7 @@ data class Profile(
             list.map(Slot::normalized)
         }
         require(charSkin.all { (id, skin) -> validSkin(id, skin) } &&
-            randomCharPool.all { it.size == 2 && validSkin(it[0], it[1]) }) { "角色与皮肤编号不匹配" }
+            randomCharPool.all { it.size == 2 && validSkin(it[0], it[1]) }) { "所选皮肤与角色不匹配" }
         (starCharacter + hiddenCharacters).forEach(::defaultSkin)
         return copy(
             viewsPresets = presets, presetIndex = presetIndex.takeIf { it in presets.indices } ?: 0,
@@ -123,7 +123,7 @@ data class Profile(
 
 fun defaultSkin(id: Int): Int {
     val digits = id.toString()
-    require(digits.length in listOf(6, 8) && digits.startsWith("2000")) { "角色编号无效" }
+    require(digits.length in listOf(6, 8) && digits.startsWith("2000")) { "角色无效" }
     return ("40" + digits.drop(4) + "01").toInt()
 }
 

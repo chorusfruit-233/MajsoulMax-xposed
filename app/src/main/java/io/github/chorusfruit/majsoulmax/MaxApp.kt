@@ -52,6 +52,11 @@ class MaxApp : Application(), XposedServiceHelper.OnServiceListener {
         bundled { assets.open(it).readLimited(MAX_CATALOG_BYTES).decodeToString() }
     }
 
+    internal val wardrobeNames by lazy {
+        val data = assets.open("wardrobe_names.json").readLimited(MAX_CATALOG_BYTES)
+        json.decodeFromString<WardrobeNames>(data.decodeToString(throwOnInvalidSequence = true))
+    }
+
     var snapshot by mutableStateOf<Snapshot?>(null)
         private set
     var draft by mutableStateOf(Config())
@@ -68,6 +73,7 @@ class MaxApp : Application(), XposedServiceHelper.OnServiceListener {
         scope.launch {
             runCatching {
                 val restored = withContext(Dispatchers.IO) {
+                    wardrobeNames // Warm the offline name index off the UI thread, including on upgrades.
                     val stored = local.getString(SNAPSHOT, null)
                     if (stored == null) defaults else json.decodeFromString<Snapshot>(stored).let {
                         it.copy(config = it.config.checked())
