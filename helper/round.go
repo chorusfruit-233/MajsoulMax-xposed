@@ -2,6 +2,7 @@ package main
 
 import (
 	"slices"
+	"time"
 
 	"github.com/EndlessCheng/mahjong-helper/util"
 	"github.com/EndlessCheng/mahjong-helper/util/model"
@@ -28,6 +29,7 @@ type opponent struct {
 }
 
 type round struct {
+	firstDeadline       time.Time // only set on a live analysis snapshot
 	p                   *model.PlayerInfo
 	me, players, dealer int
 	rivals              [4]opponent
@@ -46,6 +48,12 @@ var outOfSync = advice{Heading: "等待重新同步", Note: "牌局数据不完�
 var waiting = advice{Heading: "等待开局", Note: "识别到手牌后自动分析。拖动标题可移动面板。", Idle: true}
 
 func (r *round) receive(a action) advice {
+	r.update(a)
+	return r.current(nil)
+}
+
+// Consume every event, even if newer events make its advice obsolete.
+func (r *round) update(a action) {
 	if a.Name == "restore" {
 		*r = round{}
 		if len(a.Actions) == 0 || len(a.Actions) > 1024 || a.Actions[0].Name != "start" {
@@ -58,13 +66,16 @@ func (r *round) receive(a action) advice {
 	} else {
 		r.apply(a)
 	}
+}
+
+func (r *round) current(plan *search) advice {
 	if r.p == nil {
 		if r.status.Heading == "" {
 			return waiting
 		}
 		return r.status
 	}
-	return r.analyze()
+	return r.analyzeWith(plan)
 }
 
 func (r *round) apply(a action) {

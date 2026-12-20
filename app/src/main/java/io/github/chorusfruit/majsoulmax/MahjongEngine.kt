@@ -1,5 +1,6 @@
 package io.github.chorusfruit.majsoulmax
 
+import android.app.Activity
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -8,6 +9,7 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.concurrent.thread
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 
@@ -23,6 +25,9 @@ internal data class Advice(
     val defense: String = "",
     val idle: Boolean = false,
     val invalid: Boolean = false,
+    val ticket: Long = 0,
+    val depth: Int = 0,
+    val samples: Int = 0,
 ) {
     companion object {
         val waiting = Advice("等待开局", note = "识别到手牌后自动分析。拖动标题可移动面板。", idle = true)
@@ -36,48 +41,125 @@ internal object MahjongEngine {
             .onFailure { Log.w(TAG, "麻将助手加载失败 · ${it.javaClass.simpleName}") }.isSuccess
     }
 
-    @JvmStatic private external fun analyze(data: ByteArray): ByteArray?
+    fun warmUp() { loaded }
+
+    @JvmStatic private external fun analyze(data: ByteArray, applyOnly: Boolean): ByteArray?
+    @JvmStatic private external fun step(ticket: Long, micros: Int): ByteArray?
+    private val search = SearchBudget(::step)
 
     /** Runs on a worker thread in both the game and the settings preview. */
-    fun read(data: ByteArray): Advice {
+    fun read(data: ByteArray, applyOnly: Boolean = false): Advice {
         if (!loaded) return Advice.unavailable
         return runCatching {
-            json.decodeFromString<Advice>(checkNotNull(analyze(data)).decodeToString())
+            val result = analyze(data, applyOnly)
+            if (applyOnly) Advice.waiting else json.decodeFromString<Advice>(checkNotNull(result).decodeToString())
         }.getOrElse {
             Log.w(TAG, "麻将助手分析失败 · ${it.javaClass.simpleName}")
             Advice.unavailable
         }
     }
 
+    fun refine(first: Advice, deadline: Long, current: () -> Boolean): Advice? {
+        if (first.ticket == 0L) return null
+        return runCatching { search.finish(first, deadline, current) }
+            .onFailure { Log.w(TAG, "深搜已停止，保留首条建议 · ${it.javaClass.simpleName}") }
+            .getOrNull()
+    }
+
     fun practice(hand: String) = read(json.encodeToString(mapOf("name" to "practice", "hand" to hand)).toByteArray())
+}
+
+/**
+ * Only a completed layer may replace the initial advice. Measured layer
+ * time reflects the current device, scheduling pressure and throttling.
+ * Native calls yield after at most one short slice plus an in-flight draw.
+ */
+internal class SearchBudget(
+    private val advance: (Long, Int) -> ByteArray?,
+    private val now: () -> Long = System::nanoTime,
+) {
+    fun finish(first: Advice, deadline: Long, current: () -> Boolean): Advice? {
+        var ticket = first.ticket
+        var best: Advice? = null
+        var layerStart = now()
+        try {
+            while (ticket != 0L && current()) {
+                val remaining = (deadline - now()) / 1000L
+                if (remaining <= 0) break
+                val bytes = advance(ticket, minOf(remaining, 2000L).toInt()) ?: return null
+                if (bytes.isEmpty()) continue
+                val result = json.decodeFromString<Advice>(bytes.decodeToString())
+                val end = now()
+                if (end > deadline || result.depth <= (best?.depth ?: first.depth) ||
+                    (result.ticket != 0L && result.ticket != ticket)) break
+                ticket = result.ticket
+                best = result
+                // Each new horizon extends the old paths and adds more paths.
+                // Avoid starting a layer unlikely to fit the remaining budget.
+                val elapsed = end - layerStart
+                if (deadline - end < elapsed + elapsed / 4) break
+                layerStart = end
+            }
+        } finally {
+            if (ticket != 0L) advance(ticket, 0)
+        }
+        return if (current()) best?.copy(ticket = 0L) else null
+    }
 }
 
 /** Consume events in order. Only show the newest result, never a backlog of stale prompts. */
 internal class TableAssistant(modulePath: String? = null) {
     private val ui = Handler(Looper.getMainLooper())
     private val generation = AtomicLong()
+    private val lifecycle = AtomicLong()
+    @Volatile private var visible = false
     private val worker = ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS, ArrayBlockingQueue(64)).apply {
         allowCoreThreadTimeOut(true)
     }
     val panel = FloatingPanel { stop() }
 
     init {
-        // Ordered before the first event. If the module APK is inaccessible,
-        // the textual advice still works.
-        if (modulePath != null) worker.execute {
-            runCatching { TileArt.fromModule(modulePath) }
-                .onFailure { Log.w(TAG, "无法加载牌面，将使用文字提示") }
+        if (modulePath != null) {
+            // Never queue the first hand behind PNG decoding. Text remains
+            // readable until the complete, immutable tile set is available.
+            worker.execute { MahjongEngine.warmUp() }
+            thread(name = "MajsoulMax-Tiles", priority = Thread.MIN_PRIORITY) {
+                runCatching { TileArt.fromModule(modulePath) }
+                    .onSuccess { ui.post { if (!worker.isShutdown) panel.refreshTiles() } }
+                    .onFailure { Log.w(TAG, "无法加载牌面，将使用文字提示") }
+            }
         }
+    }
+
+    fun attach(activity: Activity) {
+        visible = true
+        panel.attach(activity)
+    }
+
+    fun detach() {
+        visible = false
+        lifecycle.incrementAndGet()
+        panel.detach()
     }
 
     @Synchronized
     fun enqueue(bytes: ByteArray) {
         if (worker.isShutdown) return
         val index = generation.incrementAndGet()
+        // Queueing time counts against the budget. Stale events still
+        // advance the table in order but do not start a new analysis.
+        val deadline = System.nanoTime() + 80_000_000L
         fun schedule(data: ByteArray) = worker.execute {
-            val advice = MahjongEngine.read(data)
-            if (generation.get() == index) ui.post {
+            val advice = MahjongEngine.read(data, applyOnly = generation.get() != index)
+            if (generation.get() != index) return@execute
+            ui.post {
                 if (generation.get() == index) panel.show(advice)
+            }
+            val epoch = lifecycle.get()
+            fun current() = visible && lifecycle.get() == epoch && generation.get() == index
+            val refined = MahjongEngine.refine(advice, deadline, ::current)
+            if (refined != null && current()) ui.post {
+                if (current()) panel.show(refined, preserveScroll = true)
             }
         }
         try {
@@ -86,7 +168,9 @@ internal class TableAssistant(modulePath: String? = null) {
             // Dropping even one event can invalidate the hand. Resume only from
             // a new round or a fully decoded restore.
             worker.queue.clear()
-            schedule("""{"name":"sync"}""".toByteArray())
+            worker.execute { MahjongEngine.read("""{"name":"sync"}""".toByteArray(), applyOnly = true) }
+            // The triggering event itself can be the new round or restore.
+            schedule(bytes)
         }
     }
 
@@ -94,6 +178,6 @@ internal class TableAssistant(modulePath: String? = null) {
     fun stop() {
         generation.incrementAndGet()
         worker.shutdownNow()
-        panel.detach()
+        detach()
     }
 }

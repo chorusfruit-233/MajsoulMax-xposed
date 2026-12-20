@@ -5,9 +5,18 @@
 #include <string.h>
 #include "_cgo_export.h"
 
+static jbyteArray response(JNIEnv *env, char *advice) {
+    if (!advice) return NULL;
+    jsize len = (jsize)strlen(advice);
+    jbyteArray result = (*env)->NewByteArray(env, len);
+    if (result && len) (*env)->SetByteArrayRegion(env, result, 0, len, (jbyte *)advice);
+    free(advice);
+    return result;
+}
+
 // Keep UTF-8 bytes intact. Don't pin the game heap during the search.
 JNIEXPORT jbyteArray JNICALL
-Java_io_github_chorusfruit_majsoulmax_MahjongEngine_analyze(JNIEnv *env, jclass cls, jbyteArray payload) {
+Java_io_github_chorusfruit_majsoulmax_MahjongEngine_analyze(JNIEnv *env, jclass cls, jbyteArray payload, jboolean applyOnly) {
     jsize size = (*env)->GetArrayLength(env, payload);
     if (size <= 0 || size > 256 * 1024) return NULL;
     char *request = malloc(size);
@@ -17,11 +26,12 @@ Java_io_github_chorusfruit_majsoulmax_MahjongEngine_analyze(JNIEnv *env, jclass 
         free(request);
         return NULL;
     }
-    char *advice = MajsoulAnalyze(request, size);
+    char *advice = MajsoulAnalyze(request, size, applyOnly);
     free(request);
-    jsize len = (jsize)strlen(advice);
-    jbyteArray result = (*env)->NewByteArray(env, len);
-    if (result) (*env)->SetByteArrayRegion(env, result, 0, len, (jbyte *)advice);
-    free(advice);
-    return result;
+    return response(env, advice);
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_io_github_chorusfruit_majsoulmax_MahjongEngine_step(JNIEnv *env, jclass cls, jlong ticket, jint micros) {
+    return response(env, MajsoulStep(ticket, micros));
 }

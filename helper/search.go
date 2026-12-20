@@ -5,6 +5,7 @@ import (
 	"math"
 	"math/bits"
 	"slices"
+	"time"
 
 	"github.com/EndlessCheng/mahjong-helper/util"
 	"github.com/EndlessCheng/mahjong-helper/util/model"
@@ -261,6 +262,10 @@ func (r *round) lookahead(h hand, options []candidate, target, total int) {
 			if n == 0 || z < x && byTile[z] != nil {
 				continue
 			}
+			if !r.firstDeadline.IsZero() && time.Now().After(r.firstDeadline) {
+				// No candidate gets a partial score. Keep the one-draw ranking.
+				return
+			}
 			base := after.remove(z, n)
 			prof := base.profiles()
 			first := join(&prof[0], &prof[1], base.melds)
@@ -315,7 +320,11 @@ func (r *round) lookahead(h hand, options []candidate, target, total int) {
 		if x != 34 {
 			tiles[x]++
 		}
-		future[x].score(c, p.LeftTiles34, total)
+	}
+	for x, c := range byTile {
+		if c != nil {
+			future[x].score(c, p.LeftTiles34, total)
+		}
 	}
 }
 

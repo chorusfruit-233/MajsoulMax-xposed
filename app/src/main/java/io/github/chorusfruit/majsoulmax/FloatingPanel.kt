@@ -52,10 +52,14 @@ internal class FloatingPanel(private val preview: Boolean = false, private val o
         view = null
     }
 
-    fun show(result: Advice) {
+    fun refreshTiles() {
+        view?.render(preserveScroll = true)
+    }
+
+    fun show(result: Advice, preserveScroll: Boolean = false) {
         if (closed || result == advice) return
         advice = result
-        view?.render()
+        view?.render(preserveScroll)
     }
 
     private inner class PanelView(context: Context) : LinearLayout(context) {
@@ -157,7 +161,7 @@ internal class FloatingPanel(private val preview: Boolean = false, private val o
             visibility = if (value.isEmpty()) GONE else VISIBLE
         }
 
-        fun render() {
+        fun render(preserveScroll: Boolean = false) {
             val small = compact
             val label = if (preview) "离线试算" else "麻将助手"
             val context = if (advice.context.isNotBlank()) "  ·  ${advice.context}" else ""
@@ -180,7 +184,7 @@ internal class FloatingPanel(private val preview: Boolean = false, private val o
             other.line(TileArt.inline(advice.other, dp(25)))
             note.line(TileArt.inline(advice.note, dp(25)))
             defense.line(TileArt.inline(advice.defense, dp(25)))
-            scroll.scrollTo(0, 0)
+            if (!preserveScroll) scroll.scrollTo(0, 0)
             requestLayout()
         }
 

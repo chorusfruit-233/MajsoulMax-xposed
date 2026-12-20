@@ -55,7 +55,9 @@ func plainHand(hand string) *model.PlayerInfo {
 	return p
 }
 
-func practice(hand string) advice {
+func practice(hand string) advice { return practiceWith(hand, nil) }
+
+func practiceWith(hand string, plan *search) advice {
 	bad := advice{Heading: "请检查手牌", Note: "输入 13 或 14 张牌，同一种牌最多四张。", Invalid: true}
 	hand = strings.TrimSpace(hand)
 	if len(hand) > 96 || strings.Count(hand, "#") > 1 || strings.HasSuffix(hand, "#") {
@@ -98,7 +100,7 @@ func practice(hand string) advice {
 	p.LeftDrawTilesCount = 69
 	r := round{p: p, players: 4}
 	copy(r.red[:], reds)
-	a := r.analyze()
+	a := r.analyzeWith(plan)
 	a.Context = "东家"
 	return a
 }
@@ -193,7 +195,9 @@ func (r *round) hasWinningYaku() bool {
 	return false
 }
 
-func (r *round) analyze() advice {
+func (r *round) analyze() advice { return r.analyzeWith(nil) }
+
+func (r *round) analyzeWith(plan *search) advice {
 	wind := util.MahjongZH[r.p.RoundWindTile]
 	a := advice{Context: wind + string([]rune("一二三四")[r.dealer]) + "局"}
 	if r.players == 3 {
@@ -218,6 +222,14 @@ func (r *round) analyze() advice {
 	if len(options) == 0 {
 		return outOfSync
 	}
+	a = r.describe(a, d, options)
+	if plan != nil {
+		plan.prepare(r, d, options)
+	}
+	return a
+}
+
+func (r *round) describe(a advice, d danger, options []candidate) advice {
 	best := options[0]
 	a.Heading = shantenName(best.shanten)
 	if best.discard >= 0 {
@@ -271,6 +283,12 @@ func (r *round) analyze() advice {
 			label = "默听估点"
 		}
 		a.Note = fmt.Sprintf("%s  %.0f 点", label, math.Round(best.point/100)*100)
+	}
+	if best.shanten > 0 {
+		a.Depth = 1
+	}
+	if best.progress > 0 {
+		a.Depth = 2
 	}
 	if best.progress > 0 && a.Note == "" {
 		label := "两摸内降低向听数"

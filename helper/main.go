@@ -5,6 +5,7 @@ package main
 import (
 	"encoding/json"
 	"sync"
+	"time"
 
 	"github.com/EndlessCheng/mahjong-helper/util"
 )
@@ -14,6 +15,8 @@ func main() {}
 // A process owns one live table. Offline hands are always evaluated separately.
 var mu sync.Mutex
 var live round
+var pending search
+var serial int64
 
 type advice struct {
 	Heading string `json:"heading"`
@@ -26,14 +29,21 @@ type advice struct {
 	Defense string `json:"defense,omitempty"`
 	Idle    bool   `json:"idle,omitempty"`
 	Invalid bool   `json:"invalid,omitempty"`
+	Ticket  int64  `json:"ticket,omitempty"`
+	Depth   int    `json:"depth,omitempty"`
+	Samples int    `json:"samples,omitempty"`
 }
 
-func process(raw []byte) (out []byte) {
+func process(raw []byte) []byte { return consume(raw, false) }
+
+func consume(raw []byte, applyOnly bool) (out []byte) {
 	mu.Lock()
 	defer mu.Unlock()
+	pending.reset()
 	var event action
 	defer func() {
 		if recover() != nil {
+			pending.reset()
 			if event.Name == "practice" {
 				out = marshal(advice{Heading: "手牌格式有误", Invalid: true})
 			} else {
@@ -46,10 +56,27 @@ func process(raw []byte) (out []byte) {
 		live = round{}
 		return marshal(outOfSync)
 	}
+	var a advice
 	if event.Name == "practice" {
-		return marshal(practice(event.Hand))
+		a = practiceWith(event.Hand, &pending)
+	} else {
+		deadline := time.Now().Add(8 * time.Millisecond)
+		live.update(event)
+		if applyOnly {
+			return nil
+		}
+		// Start the response clock before processing the event, including restores.
+		snapshot := live
+		snapshot.firstDeadline = deadline
+		a = snapshot.current(&pending)
 	}
-	return marshal(live.receive(event))
+	if pending.limit > 0 {
+		serial++
+		a.Ticket = serial
+		pending.ticket = serial
+		pending.context = a.Context
+	}
+	return marshal(a)
 }
 
 func marshal(a advice) []byte {

@@ -128,12 +128,12 @@ internal class GameEvents(private val app: Application, private val snapshot: Sn
 
     override fun onActivityResumed(activity: Activity) {
         current = WeakReference(activity)
-        assistant?.panel?.attach(activity)
+        assistant?.attach(activity)
     }
 
     override fun onActivityPaused(activity: Activity) {
         if (current.get() === activity) {
-            assistant?.panel?.detach()
+            assistant?.detach()
             current.clear()
         }
     }

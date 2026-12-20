@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -49,7 +50,16 @@ internal fun Practice() {
             val panel = FloatingPanel(preview = true) { preview = null }
             panel.show(result)
             panel.attach(activity)
-            onDispose { panel.detach() }
+            val search = scope.launch(Dispatchers.Main.immediate) {
+                val refined = withContext(Dispatchers.Default) {
+                    MahjongEngine.refine(result, System.nanoTime() + 150_000_000L) { isActive }
+                }
+                if (refined != null && preview === result) panel.show(refined, preserveScroll = true)
+            }
+            onDispose {
+                search.cancel()
+                panel.detach()
+            }
         }
     }
     Line("离线试算", "无需启动游戏或连接框架") {

@@ -75,7 +75,7 @@ def verify(apk):
         jni = "Java_" + PACKAGE.replace(".", "_")
         for abi in sorted(ABIS):
             for lib, needed in [(native, {"native_init", jni + "_NativeBridge_configure"}),
-                                ("libmahjonghelper.so", {jni + "_MahjongEngine_analyze"})]:
+                                ("libmahjonghelper.so", {jni + "_MahjongEngine_analyze", jni + "_MahjongEngine_step"})]:
                 library = pathlib.Path(directory, lib)
                 library.write_bytes(z.read(f"lib/{abi}/{lib}"))
                 symbols = subprocess.check_output(["readelf", "--dyn-syms", "--wide", library], text=True)
