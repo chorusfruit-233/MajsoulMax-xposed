@@ -22,10 +22,10 @@ internal fun GamePage(app: MaxApp) {
     fun profile(new: Profile) { app.draft = app.draft.copy(profile = new) }
     fun settings(new: Settings) { app.draft = app.draft.copy(settings = new) }
     Section("内置麻将助手") {
-        Toggle("麻将助手悬浮窗", s.panelSwitch, "显示切牌建议、向听、进张和防守参考。") {
+        Toggle("麻将助手悬浮窗", s.panelSwitch, "切牌建议综合进张、打点和立直风险。") {
             settings(s.copy(panelSwitch = it))
         }
-        Caption("使用 mahjong-helper 在本机计算。保存后重启游戏，拖动标题可移动，轻点收起或展开。关闭后重启游戏可恢复。",
+        Caption("本机按未见牌估算接下来两摸改善向听数的机会。保存后重启游戏，拖动标题移动面板，轻点收起或展开。",
             Modifier.padding(bottom = 10.dp))
         DividerLine()
         Practice()

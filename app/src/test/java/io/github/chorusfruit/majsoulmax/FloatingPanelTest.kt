@@ -115,6 +115,28 @@ class FloatingPanelTest {
         }
     }
 
+    @Test fun nativeForecastAndLegalWaitsReachThePanel() {
+        assumeTrue(System.getProperty("os.name") == "Linux")
+        ready()
+        val forecast = MahjongEngine.practice("2357m7789p469s157z")
+        assertEquals("3 向听", forecast.metric)
+        assertEquals("8 种 · 27 枚", forecast.counts)
+        assertEquals("两摸内降低向听数 约 48.1%", forecast.note)
+        val partial = MahjongEngine.practice("23m456p678s55s#234p")
+        val panel = FloatingPanel(preview = true)
+        compose.runOnIdle {
+            panel.show(forecast)
+            panel.attach(compose.activity)
+            assertNotNull(text(forecast.note))
+            assertEquals(8, artworkCount(text(forecast.waits)!!.text))
+            panel.show(partial)
+            assertNull(text(forecast.note))
+            assertNotNull(text("片听 · 仅列有役待牌"))
+            assertEquals(1, artworkCount(text("四万×4")!!.text))
+            panel.detach()
+        }
+    }
+
     @Test fun panelOnlyReceivesPrivateEventsAndFollowsTheForegroundWindow() {
         assumeTrue(System.getProperty("os.name") == "Linux")
         val app = ready()

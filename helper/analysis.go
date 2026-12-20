@@ -3,13 +3,57 @@ package main
 import (
 	"fmt"
 	"math"
-	"slices"
-	"sort"
+	"math/bits"
 	"strings"
 
 	"github.com/EndlessCheng/mahjong-helper/util"
 	"github.com/EndlessCheng/mahjong-helper/util/model"
 )
+
+// The hand picker uses plain notation, e.g. 1m2m3m or 123m. Read
+// each group once without allocating a temporary string for every tile.
+// Hands with declared melds still use the upstream notation parser.
+func plainHand(hand string) *model.PlayerInfo {
+	tiles := make([]int, 34)
+	var red [3]int
+	start := 0
+	for i := 0; i < len(hand); i++ {
+		c := hand[i]
+		if c >= '0' && c <= '9' {
+			continue
+		}
+		if c == ' ' && i == start {
+			start++
+			continue
+		}
+		suit := strings.IndexByte("mpsz", c|0x20)
+		if suit < 0 || start == i {
+			return nil
+		}
+		for _, d := range hand[start:i] {
+			n := int(d - '0')
+			if suit == 3 && (n == 0 || n > 7) {
+				return nil
+			}
+			if n == 0 {
+				red[suit]++
+				n = 5
+			}
+			t := suit*9 + n - 1
+			tiles[t]++
+			if tiles[t] > 4 {
+				return nil
+			}
+		}
+		start = i + 1
+	}
+	if start != len(hand) {
+		return nil
+	}
+	p := model.NewSimplePlayerInfo(tiles, nil)
+	copy(p.NumRedFives, red[:])
+	return p
+}
 
 func practice(hand string) advice {
 	bad := advice{Heading: "请检查手牌", Note: "输入 13 或 14 张牌，同一种牌最多四张。", Invalid: true}
@@ -17,26 +61,37 @@ func practice(hand string) advice {
 	if len(hand) > 96 || strings.Count(hand, "#") > 1 || strings.HasSuffix(hand, "#") {
 		return bad
 	}
-	for _, c := range hand {
-		if !strings.ContainsRune(" 0123456789mpszMPSZ#", c) {
+	var p *model.PlayerInfo
+	var reds []int
+	if concealed, _, melds := strings.Cut(hand, "#"); melds {
+		for _, c := range hand {
+			if !strings.ContainsRune(" 0123456789mpszMPSZ#", c) {
+				return bad
+			}
+		}
+		var err error
+		p, err = util.ParseHumanTilesWithMelds(hand)
+		if err != nil || len(p.Melds) > 4 {
 			return bad
 		}
-	}
-	p, err := util.ParseHumanTilesWithMelds(hand)
-	if err != nil || len(p.Melds) > 4 {
-		return bad
-	}
-	for _, m := range p.Melds {
-		if !validMeld(m.Tiles, m.MeldType == model.MeldTypeChi) {
+		for _, m := range p.Melds {
+			if !validMeld(m.Tiles, m.MeldType == model.MeldTypeChi) {
+				return bad
+			}
+		}
+		_, reds, err = util.StrToTiles34(concealed)
+		if err != nil {
 			return bad
 		}
+	} else {
+		p = plainHand(hand)
+		if p == nil {
+			return bad
+		}
+		reds = p.NumRedFives
 	}
 	n := util.CountOfTiles34(p.HandTiles34) + 3*len(p.Melds)
 	if n != 13 && n != 14 {
-		return bad
-	}
-	_, reds, err := util.StrToTiles34(strings.Split(hand, "#")[0])
-	if err != nil {
 		return bad
 	}
 	p.IsParent = true
@@ -48,35 +103,52 @@ func practice(hand string) advice {
 	return a
 }
 
+var tileLabels = func() [34]string {
+	var names [34]string
+	for t := range 27 {
+		names[t] = string([]rune("一二三四五六七八九")[t%9]) + string([]rune("万筒索")[t/9])
+	}
+	copy(names[27:], []string{"东风", "南风", "西风", "北风", "白板", "发财", "红中"})
+	return names
+}()
+
 func tileName(t int, red bool) string {
-	if t >= 27 {
-		return [...]string{"东风", "南风", "西风", "北风", "白板", "发财", "红中"}[t-27]
-	}
-	name := string([]rune("一二三四五六七八九")[t%9]) + string([]rune("万筒索")[t/9])
 	if red {
-		return "赤" + name
+		return "赤" + tileLabels[t]
 	}
-	return name
+	return tileLabels[t]
 }
 
-// Keep every tile name intact so Android can substitute artwork inline.
-func waitNames(w util.Waits) string {
-	tiles := w.AvailableTiles()
-	if len(tiles) == 0 {
-		return "有效牌已全部可见"
-	}
-	var parts []string
-	for _, t := range tiles {
-		name := tileName(t, false)
-		if len(tiles) <= 4 {
-			name += fmt.Sprintf("×%d", w[t])
+// Keep each name intact so Android can substitute the tile artwork.
+func waitNames(mask uint64, left []int) (string, int) {
+	for remaining := mask; remaining != 0; remaining &= remaining - 1 {
+		t := bits.TrailingZeros64(remaining)
+		if left[t] == 0 {
+			mask &^= 1 << t
 		}
-		parts = append(parts, name)
 	}
-	if len(tiles) > 4 {
-		return strings.Join(parts, " ")
+	count := bits.OnesCount64(mask)
+	if count == 0 {
+		return "有效牌已全部可见", 0
 	}
-	return strings.Join(parts, "  ")
+	var out strings.Builder
+	out.Grow(12 * count)
+	for mask != 0 {
+		t := bits.TrailingZeros64(mask)
+		mask &= mask - 1
+		if out.Len() != 0 {
+			out.WriteByte(' ')
+			if count <= 4 {
+				out.WriteByte(' ')
+			}
+		}
+		out.WriteString(tileLabels[t])
+		if count <= 4 {
+			out.WriteString("×")
+			out.WriteByte('0' + byte(left[t]))
+		}
+	}
+	return out.String(), count
 }
 
 func shantenName(n int) string {
@@ -101,105 +173,24 @@ func orphans(ts []int) int {
 	return n - pair
 }
 
-type candidate struct {
-	discard                   int
-	red                       bool
-	shanten                   int
-	waits                     util.Waits
-	furiten, noYaku, partWait bool
-	dora                      int
-	point                     float64
-	orphans                   bool
-}
-
-// Search one draw ahead so that a live turn does not pay the cost of the
-// upstream CLI's full improvement tree for every possible discard.
-func (r *round) evaluate(t int, red bool) candidate {
-	p := r.p
-	if t >= 0 {
-		p.DiscardTile(t, red)
-		defer p.UndoDiscardTile(t, red)
+// An open completed shape without a yaku still needs a discard. Live
+// win prompts take precedence, including special last-tile situations.
+func (r *round) hasWinningYaku() bool {
+	if !r.p.IsNaki() {
+		return true
 	}
-	n, w := util.CalculateShantenAndWaits13(p.HandTiles34, p.LeftTiles34)
-	c := candidate{discard: t, red: red, shanten: n, waits: w, dora: p.CountDora()}
-	if len(p.Melds) == 0 {
-		k := orphans(p.HandTiles34)
-		if k <= n {
-			if k < n {
-				c.waits = util.Waits{}
-				c.shanten = k
-				c.orphans = true
-			}
-			for _, i := range util.YaochuTiles {
-				p.HandTiles34[i]++
-				if orphans(p.HandTiles34) < k {
-					c.waits[i] = p.LeftTiles34[i]
-				}
-				p.HandTiles34[i]--
-			}
-		}
-	}
-	if c.shanten == 0 {
-		c.furiten = r.furiten || p.IsFuriten(c.waits)
-		if !c.orphans && c.waits.AllCount() > 0 && r.me >= 0 {
-			if p.IsNaki() {
-				point, wins := util.CalcAvgPoint(*p, c.waits)
-				c.noYaku = len(wins) == 0
-				c.partWait = !c.noYaku && len(wins) < len(c.waits.AvailableTiles())
-				c.point = point
-			} else {
-				c.point, _ = util.CalcAvgRiichiPoint(*p, c.waits)
-			}
-		}
-	}
-	return c
-}
-
-func (r *round) candidates() []candidate {
-	if util.CountOfTiles34(r.p.HandTiles34)%3 == 1 {
-		return []candidate{r.evaluate(-1, false)}
-	}
-	if r.p.IsRiichi {
-		t, red := tile(r.drawn)
-		if t < 0 || r.p.HandTiles34[t] == 0 {
-			return nil
-		}
-		return []candidate{r.evaluate(t, red)}
-	}
-	var options []candidate
-	for t, n := range r.p.HandTiles34 {
-		if n == 0 || r.forbidden[t] {
+	p := *r.p
+	p.IsTsumo = true
+	for t, n := range p.HandTiles34 {
+		if n == 0 {
 			continue
 		}
-		options = append(options, r.evaluate(t, r.onlyRed(t)))
+		p.WinTile = t
+		if util.CalcPoint(&p).Point > 0 {
+			return true
+		}
 	}
-	sort.SliceStable(options, func(i, j int) bool {
-		a, b := options[i], options[j]
-		if a.shanten != b.shanten {
-			return a.shanten < b.shanten
-		}
-		if a.noYaku != b.noYaku {
-			return !a.noYaku
-		}
-		if (a.waits.AllCount() == 0) != (b.waits.AllCount() == 0) {
-			return a.waits.AllCount() > 0
-		}
-		if a.furiten != b.furiten {
-			return !a.furiten
-		}
-		if a.waits.AllCount() != b.waits.AllCount() {
-			return a.waits.AllCount() > b.waits.AllCount()
-		}
-		if a.point != b.point {
-			return a.point > b.point
-		}
-		if a.dora != b.dora {
-			return a.dora > b.dora
-		}
-		// Prefer cutting a lone honor or terminal over a middle tile in a tie.
-		return slices.Contains(util.YaochuTiles[:], a.discard) && !slices.Contains(util.YaochuTiles[:], b.discard)
-	})
-	return options
+	return false
 }
 
 func (r *round) analyze() advice {
@@ -217,12 +208,13 @@ func (r *round) analyze() advice {
 		return a
 	}
 	h := r.p.HandTiles34
-	if util.CountOfTiles34(h)%3 == 2 && (util.IsAgari(h) || (len(r.p.Melds) == 0 && orphans(h) == -1)) {
+	if util.CountOfTiles34(h)%3 == 2 && (util.IsAgari(h) || (len(r.p.Melds) == 0 && orphans(h) == -1)) && r.hasWinningYaku() {
 		a.Heading = "和牌形"
 		a.Note = "请确认役种和游戏可用操作"
 		return a
 	}
-	options := r.candidates()
+	d := r.pressure()
+	options := r.candidates(&d, new([14]candidate))
 	if len(options) == 0 {
 		return outOfSync
 	}
@@ -238,147 +230,58 @@ func (r *round) analyze() advice {
 	} else if r.p.IsRiichi {
 		a.Heading = "已立直"
 	}
-	a.Counts = fmt.Sprintf("%d 种 · %d 枚", len(best.waits.AvailableTiles()), best.waits.AllCount())
-	a.Waits = waitNames(best.waits)
+	names, n := waitNames(best.mask, r.p.LeftTiles34)
+	a.Counts = fmt.Sprintf("%d 种 · %d 枚", n, best.count)
+	a.Waits = names
 	var alternatives []string
 	for _, c := range options[1:] {
-		if len(alternatives) == 2 || c.shanten > best.shanten {
+		if len(alternatives) == 2 {
 			break
 		}
-		if c.noYaku || c.furiten || c.waits.AllCount() == 0 {
+		if c.shanten != best.shanten || !c.viable() || c.furiten || (d.fold && !d.safe[c.discard]) {
 			continue
 		}
-		alternatives = append(alternatives, fmt.Sprintf("%s %d枚", tileName(c.discard, c.red), c.waits.AllCount()))
+		alternatives = append(alternatives, fmt.Sprintf("%s %d枚", tileName(c.discard, c.red), c.count))
 	}
 	if len(alternatives) > 0 {
 		a.Other = "备选  " + strings.Join(alternatives, "  ·  ")
 	}
 	switch {
+	case d.fold:
+		a.Note = "优先防守 · 选择现物"
+	case best.count == 0 && best.shanten == 0:
+		a.Note = "待牌已见尽"
+	case best.furiten && best.noYaku:
+		a.Note = "振听 · 副露无役"
 	case best.furiten:
 		a.Note = "振听 · 请留意自摸机会"
 	case best.noYaku:
 		a.Note = "副露无役风险 · 留意役种"
 	case best.partWait:
-		a.Note = "片听 · 部分待牌无役"
+		a.Note = "片听 · 仅列有役待牌"
 	case best.orphans:
 		a.Note = "国士无双方向"
+	case best.shanten == 0 && !r.p.IsNaki() && !r.canReach() && best.point == 0:
+		a.Note = "余牌不足立直 · 留意自摸"
 	case best.point > 0 && !math.IsInf(best.point, 0) && r.players == 4:
 		label := "立直估点"
 		if r.p.IsNaki() {
 			label = "荣和估点"
+		} else if !r.canReach() {
+			label = "默听估点"
 		}
 		a.Note = fmt.Sprintf("%s  %.0f 点", label, math.Round(best.point/100)*100)
 	}
+	if best.progress > 0 && a.Note == "" {
+		label := "两摸内降低向听数"
+		if best.shanten == 1 {
+			label = "两摸内听牌"
+		}
+		a.Note = fmt.Sprintf("%s 约 %d.%d%%", label, best.progress/10, best.progress%10)
+	}
 	if len(r.calls) > 0 && best.discard < 0 && !r.p.IsRiichi {
-		a.Other = r.callHint(best.shanten)
+		a.Other = r.callHint(best.shanten, d)
 	}
-	a.Defense = r.defense()
+	a.Defense = d.describe(r)
 	return a
-}
-
-func (r *round) defense() string {
-	if r.me < 0 || r.p.IsRiichi {
-		return ""
-	}
-	var threats []string
-	var worst [34]float64
-	var unsafe [34]bool
-	for i, other := range r.rivals {
-		if !other.ready || i == r.me {
-			continue
-		}
-		seat := 27 + (i-r.dealer+r.players)%r.players
-		threats = append(threats, util.MahjongZH[seat])
-		rates := util.CalculateRiskTiles34(min(max(other.turns, 1), util.MaxTurns), other.safe[:],
-			r.p.LeftTiles34, r.p.DoraTiles, r.p.RoundWindTile, seat)
-		for t, risk := range rates {
-			worst[t] = max(worst[t], risk)
-			unsafe[t] = unsafe[t] || !other.safe[t]
-		}
-	}
-	if len(threats) == 0 {
-		return ""
-	}
-	var hand []int
-	for t, n := range r.p.HandTiles34 {
-		if n > 0 && !r.forbidden[t] {
-			hand = append(hand, t)
-		}
-	}
-	sort.SliceStable(hand, func(i, j int) bool {
-		a, b := hand[i], hand[j]
-		if unsafe[a] != unsafe[b] {
-			return !unsafe[a]
-		}
-		return worst[a] < worst[b]
-	})
-	msg := strings.Join(threats, "、") + "家立直"
-	if len(hand) == 0 {
-		return msg
-	}
-	if unsafe[hand[0]] {
-		return msg + " · 较低风险 " + tileName(hand[0], r.onlyRed(hand[0]))
-	}
-	var safe []string
-	for _, t := range hand {
-		if unsafe[t] || len(safe) == 3 {
-			break
-		}
-		safe = append(safe, tileName(t, r.onlyRed(t)))
-	}
-	return msg + " · 现物 " + strings.Join(safe, " ")
-}
-
-// Run the upstream meld search only for a real chi/pon prompt. Intersect
-// its suggestions with the exact combinations offered by the game.
-func (r *round) callHint(current int) string {
-	if current == 0 {
-		return "已听牌 · 留意鸣牌后役种"
-	}
-	called, red := tile(r.offered)
-	if called < 0 {
-		return ""
-	}
-	allowed := map[[2]int]string{}
-	allowChi := false
-	for _, choice := range r.calls {
-		left, right, ok := strings.Cut(choice, "|")
-		if !ok {
-			continue
-		}
-		a, ra := tile(left)
-		b, rb := tile(right)
-		if a < 0 || b < 0 {
-			continue
-		}
-		key := [2]int{min(a, b), max(a, b)}
-		if a == b && a == called {
-			allowed[key] = "碰 " + tileName(called, red)
-		} else if a != b && r.players == 4 {
-			allowChi = true
-			allowed[key] = "用" + tileName(a, ra) + tileName(b, rb) + "吃"
-		}
-	}
-	if len(allowed) == 0 {
-		return ""
-	}
-	n, options, _ := util.CalculateMeld(r.p, called, red, allowChi)
-	if n >= current {
-		return "吃碰后向听数不减"
-	}
-	for _, opt := range options {
-		pair := opt.OpenTiles
-		if len(pair) != 2 {
-			continue
-		}
-		name, ok := allowed[[2]int{pair[0], pair[1]}]
-		if !ok || opt.Result13.Waits.AllCount() == 0 {
-			continue
-		}
-		if n == 0 && opt.Result13.DamaWaits.AllCount() == 0 {
-			continue
-		}
-		return name + " → 打 " + tileName(opt.DiscardTile, r.onlyRed(opt.DiscardTile)) + " · " + shantenName(n)
-	}
-	return "吃碰前请确认役种与进张"
 }

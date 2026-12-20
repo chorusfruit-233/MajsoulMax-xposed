@@ -35,8 +35,10 @@ type round struct {
 	indicators          []int
 	forbidden           [34]bool
 	drawn, offered      string
+	offeredBy           int
 	calls               []string
 	furiten, ron, tsumo bool
+	wallKnown           bool
 	status              advice
 }
 
@@ -103,6 +105,7 @@ func (r *round) start(a action) bool {
 	r.p = model.NewSimplePlayerInfo(make([]int, 34), nil)
 	r.p.RoundWindTile = 27 + a.Wind
 	r.p.LeftDrawTilesCount = a.Left
+	r.wallKnown = r.wallKnown || a.Left > 0
 	if r.players == 3 {
 		for t := 1; t < 8; t++ {
 			r.p.LeftTiles34[t] = 0
@@ -232,6 +235,7 @@ func (r *round) advance(a action) bool {
 	switch a.Name {
 	case "draw":
 		r.p.LeftDrawTilesCount = a.Left
+		r.wallKnown = r.wallKnown || a.Left > 0
 		// In standard live games only our own draw includes a tile. This
 		// also recovers the seat on reconnect if the login was missed.
 		if r.me < 0 && a.Tile != "" {
@@ -255,7 +259,7 @@ func (r *round) advance(a action) bool {
 				return false
 			}
 			r.rivals[a.Seat].turns++
-			r.offered, r.calls = a.Tile, a.Calls
+			r.offered, r.calls, r.offeredBy = a.Tile, a.Calls, a.Seat
 		}
 		if a.Riichi && !r.markReady(a.Seat) {
 			return false

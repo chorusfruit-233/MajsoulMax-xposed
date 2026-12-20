@@ -232,8 +232,9 @@ func TestLegalMeldHintDoesNotChangeHand(t *testing.T) {
 }
 
 func TestLongWaitsKeepIndividualTileNames(t *testing.T) {
-	waits := util.Waits{0: 1, 1: 2, 4: 0, 9: 2, 18: 2, 33: 1}
-	if got := waitNames(waits); got != "一万 二万 一筒 一索 红中" {
+	left := make([]int, 34)
+	left[0], left[1], left[9], left[18], left[33] = 1, 2, 2, 2, 1
+	if got, n := waitNames(1|1<<1|1<<4|1<<9|1<<18|1<<33, left); n != 5 || got != "一万 二万 一筒 一索 红中" {
 		t.Fatalf("unexpected tiles: %q", got)
 	}
 }
