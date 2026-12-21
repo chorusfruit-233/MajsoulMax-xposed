@@ -136,5 +136,6 @@ return function(M, emit, json)
             send(row)
         end
     end
-    return handlers
+    -- Keep the local seat across toggles, but never finish a stale restore.
+    return handlers, function() pending = nil end
 end

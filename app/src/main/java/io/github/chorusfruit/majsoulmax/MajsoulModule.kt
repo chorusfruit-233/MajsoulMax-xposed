@@ -11,6 +11,8 @@ import kotlinx.serialization.encodeToString
 
 class MajsoulModule : XposedModule() {
     private var process: String? = null
+    // SharedPreferences only guarantees a weak reference to its listeners.
+    private var changes: LivePreferences? = null
 
     override fun onModuleLoaded(param: ModuleLoadedParam) {
         if (!param.isSystemServer) process = param.processName
@@ -33,44 +35,70 @@ class MajsoulModule : XposedModule() {
     }
 
     private fun initialize(app: Application) {
-        val raw = runCatching { getRemotePreferences(PREFERENCES).getString(SNAPSHOT, null) }.getOrNull()
-        val snapshot = if (raw == null) {
-            ZipFile(moduleApplicationInfo.sourceDir).use { apk ->
-                bundled { asset -> apk.getInputStream(apk.getEntry("assets/$asset")).readLimited(MAX_CATALOG_BYTES).decodeToString() }
-            }
-        } else {
-            json.decodeFromString<Snapshot>(raw)
-        }
-        val settings = snapshot.config.settings
-        if (!settings.active) return
+        if (changes != null) return
+        // The native library must be present when Unity starts, including
+        // when the first enabled feature will arrive from a later edit.
         System.loadLibrary("majsoulmax")
-        val events = GameEvents(app, snapshot, moduleApplicationInfo.sourceDir)
-        val config = events.withLocalChoices().checked()
-        val data = json.encodeToString(snapshot.copy(config = config)).toByteArray()
-        NativeBridge.start(events, data)
-        log(Log.INFO, TAG, "API 102 · ${app.packageName} · ${snapshot.catalog.version}")
+        val path = moduleApplicationInfo.sourceDir
+        val prefs = runCatching { getRemotePreferences(PREFERENCES) }.getOrNull()
+        var events: GameEvents? = null
+        changes = LivePreferences(prefs, defaults = {
+            ZipFile(path).use { apk ->
+                bundled { asset ->
+                    apk.getInputStream(apk.getEntry("assets/$asset")).use { it.readLimited(MAX_CATALOG_BYTES).decodeToString() }
+                }
+            }
+        }) { snapshot ->
+            val target = events ?: GameEvents(app, snapshot, path).also { events = it }
+            val config = target.withLocalChoices(snapshot)
+            val data = json.encodeToString(snapshot.copy(config = config)).toByteArray()
+            NativeBridge.publish(target, snapshot, data)
+            log(Log.INFO, TAG, "API 102 · ${app.packageName} · ${snapshot.catalog.version}")
+        }.also { it.start() }
     }
 }
 
 internal const val TAG = "MajsoulMax"
 
-internal object NativeBridge {
-    @Volatile private var events: GameEvents? = null
+// Callbacks from an in-flight frame must not use the new HTTP destination
+// or wardrobe revision. A continuously enabled panel still needs every draw.
+internal class EventVersions {
+    var current = 0
+        private set
+    private var panelSince = 0
 
-    @Synchronized
-    fun start(target: GameEvents, payload: ByteArray) {
-        if (events != null) return
-        events = target
-        if (!configure(payload)) {
-            events = null
-            target.status("当前框架未启用原生模块接口")
-        }
+    fun advance(panel: Boolean) {
+        current++
+        if (!panel) panelSince = 0 else if (panelSince == 0) panelSince = current
     }
 
-    @JvmStatic private external fun configure(payload: ByteArray): Boolean
+    fun accepts(kind: Int, version: Int): Boolean = if (kind == 5) {
+        panelSince != 0 && version in panelSince..current
+    } else version == current
+}
+
+internal object NativeBridge {
+    private var events: GameEvents? = null
+    private val versions = EventVersions()
 
     @JvmStatic
-    private fun onEvent(kind: Int, data: ByteArray) {
-        events?.accept(kind, data)
+    @Synchronized
+    fun publish(target: GameEvents, snapshot: Snapshot, payload: ByteArray) {
+        val next = versions.current + 1
+        if (!configure(payload, next)) {
+            target.status("当前框架未启用原生模块接口")
+            error("Native configuration rejected")
+        }
+        target.update(snapshot)
+        versions.advance(snapshot.config.settings.panelSwitch)
+        events = target
+    }
+
+    @JvmStatic private external fun configure(payload: ByteArray, generation: Int): Boolean
+
+    @Synchronized
+    @JvmStatic
+    private fun onEvent(kind: Int, data: ByteArray, version: Int) {
+        if (versions.accepts(kind, version)) events?.accept(kind, data)
     }
 }

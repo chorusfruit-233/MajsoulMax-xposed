@@ -213,8 +213,14 @@ test("classes loaded after initialization, host exceptions and disabled changes"
     assert(a and b==nil and c==7 and msg.account.nickname=="original" and #data[1]==1)
     assert(not pcall(parse,msg,"error") and #data[1]==1)
     local bad = factory.Message({name="ResLogin",full_name="other.ResLogin"})
-    getmetatable(bad).ParseFromString({}, "ok")
+    local unrelated = getmetatable(bad).ParseFromString
+    unrelated({}, "ok")
     assert(#data[1]==1)
+    local info = factory.Message({name="ResAccountInfo",full_name="lq.ResAccountInfo"})
+    local old = getmetatable(info).ParseFromString
+    tick(fixture())
+    assert(getmetatable(info).ParseFromString ~= old)
+    assert(getmetatable(bad).ParseFromString == unrelated)
     package.loaded["protobuf.protobuf"]=nil
 end)
 
@@ -278,6 +284,76 @@ test("local riichi eligibility excludes balances and respects turn offers", func
     assert(b.lowScore and not b.scores and b.noRiichi==nil)
     routes.ActionDealTile({seat=0,tile="7z",operation={seat=0,operation_list={{type=1}}}})
     assert(json.decode(data[5][3]).noRiichi)
+end)
+
+test("live settings reuse wrappers, preserve seat and switch off stale routes", function()
+    local s, data, emit = fixture(), sink()
+    local function class()
+        local cls = {}
+        local function original() return "ok",nil,10 end
+        return setmetatable(cls, {type=cls,__call=function() end,
+            ParseFromString=original,SerializeToString=original})
+    end
+    local pb = {}
+    for _, name in ipairs({"ResLogin","ResAuthGame","ResAccountInfo","ReqUseTitle",
+            "ActionDealTile","ActionNewRound","ResFetchInfo","ResSyncGame"}) do pb[name] = class() end
+    package.loaded.lq_live_pb = pb
+    s.config.settings = {modSwitch=false,panelSwitch=false,helperSwitch=false}
+    local tick = adapter(s, emit, json, M, appearance, events, panel)
+    tick()
+    local login = getmetatable(pb.ResLogin).ParseFromString
+    local before = {account_id=7001, account={nickname="original"}}
+    login(before)
+    getmetatable(pb.ResAuthGame).ParseFromString({seat_list={2,7001,4,9}})
+    assert(before.account.nickname=="original" and #data[1]==0 and #data[4]==0 and #data[5]==0)
+    local function enable(nick)
+        local next = fixture()
+        next.config.profile.nickname=nick
+        local options = next.config.settings
+        options.helperSwitch, options.panelSwitch = true, true
+        options.sendMethod={".lq.Lobby.login"}
+        tick(next)
+    end
+    enable("new")
+    local account = getmetatable(pb.ResAccountInfo).ParseFromString
+    local select = getmetatable(pb.ReqUseTitle).SerializeToString
+    local draw = getmetatable(pb.ActionDealTile).ParseFromString
+    local function profile(expected)
+        local a = {account={account_id=7001,nickname="original"}}
+        local x,y,z = account(a)
+        assert(x=="ok" and not y and z==10 and a.account.nickname==expected)
+    end
+    profile("new")
+    select({title=600001})
+    assert(#data[2]==1 and json.decode(data[2][1]).nickname=="new")
+    getmetatable(pb.ResSyncGame).ParseFromString({game_restore={actions={{name="ActionNewRound",data="pending"}}}})
+    enable("changed")
+    getmetatable(pb.ActionNewRound).ParseFromString({tiles={"1m"}})
+    local restore = json.decode(data[5][#data[5]])
+    assert(restore.name=="restore" and restore.actions[1].self==1)
+    for i=1,12 do
+        enable("name"..i)
+        profile("name"..i)
+        draw({seat=1,tile="7z"})
+        assert(json.decode(data[5][#data[5]]).tile=="7z")
+        select({title=600001})
+        assert(json.decode(data[2][#data[2]]).nickname=="name"..i)
+    end
+    assert(#data[2]==13 and #data[5]==14 and #data[4]==1)
+    login(before)
+    assert(#data[1]==1 and before.account.nickname=="name12")
+    tick(s)
+    profile("original")
+    select({title=123})
+    draw({seat=1,tile="7z"})
+    login(before)
+    assert(#data[1]==1 and #data[2]==13 and #data[5]==15)
+    assert(getmetatable(pb.ResLogin).ParseFromString==login and getmetatable(pb.ReqUseTitle).SerializeToString==select)
+    enable("back")
+    profile("back")
+    login(before)
+    assert(#data[1]==2 and #data[5]==16 and #data[4]==1)
+    package.loaded.lq_live_pb=nil
 end)
 
 test("private panel distinguishes omitted wall counts from the last draw", function()

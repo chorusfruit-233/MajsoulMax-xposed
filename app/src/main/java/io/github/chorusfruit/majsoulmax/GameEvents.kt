@@ -43,7 +43,12 @@ internal class LocalHelper(private val settings: Settings) {
         }
     }
 
+    fun stop() {
+        queue.shutdownNow()
+    }
+
     internal fun post(data: ByteArray) {
+        if (queue.isShutdown) return
         check(settings.helperSwitch && data.size <= MAX_EVENT)
         val connection = url.openConnection(Proxy.NO_PROXY) as HttpURLConnection
         try {
@@ -64,22 +69,43 @@ internal class LocalHelper(private val settings: Settings) {
     companion object { const val MAX_EVENT = 256 * 1024 }
 }
 
-internal class GameEvents(private val app: Application, private val snapshot: Snapshot, modulePath: String? = null) :
+internal class GameEvents(private val app: Application, private var snapshot: Snapshot, private val modulePath: String? = null) :
     Application.ActivityLifecycleCallbacks {
-    private val settings = snapshot.config.settings
-    private val assistant = if (settings.panelSwitch) TableAssistant(modulePath) else null
-    private val helper = if (settings.helperSwitch) LocalHelper(settings) else null
+    private val settings get() = snapshot.config.settings
+    private var assistant = if (settings.panelSwitch) TableAssistant(modulePath) else null
+    private var helper = if (settings.helperSwitch) LocalHelper(settings) else null
     private val main = Handler(Looper.getMainLooper())
     private val local by lazy { app.getSharedPreferences("io.github.chorusfruit.majsoulmax.choices", Context.MODE_PRIVATE) }
     private var current = WeakReference<Activity>(null)
 
     init {
-        if (assistant != null || settings.modSwitch && settings.showRecords) app.registerActivityLifecycleCallbacks(this)
+        // Also track the foreground activity while features are disabled.
+        app.registerActivityLifecycleCallbacks(this)
     }
 
-    fun withLocalChoices(): Config {
-        val config = snapshot.config
-        if (!settings.rememberChoices || local.getString("revision", "") != snapshot.revision) return config
+    // Called on the main thread. Leave the existing assistant, scroll
+    // position, in-flight analysis and current hand alone on unrelated edits.
+    fun update(next: Snapshot) {
+        val before = settings
+        snapshot = next
+        if (before.panelSwitch != settings.panelSwitch) {
+            assistant?.stop()
+            assistant = if (settings.panelSwitch) TableAssistant(modulePath).also { active ->
+                // Do not resume an old native hand after missing game events.
+                active.enqueue("""{"name":"reset"}""".toByteArray())
+                current.get()?.takeUnless { it.isFinishing || it.isDestroyed }?.let(active::attach)
+            } else null
+        }
+        if (before.helperSwitch != settings.helperSwitch || before.apiUrl != settings.apiUrl ||
+            before.sendAction != settings.sendAction || before.sendMethod != settings.sendMethod) {
+            helper?.stop()
+            helper = if (settings.helperSwitch) LocalHelper(settings) else null
+        }
+    }
+
+    fun withLocalChoices(value: Snapshot = snapshot): Config {
+        val config = value.config
+        if (!config.settings.rememberChoices || local.getString("revision", "") != value.revision) return config
         return runCatching {
             config.copy(profile = json.decodeFromString<Profile>(checkNotNull(local.getString("profile", null)))).checked()
         }.getOrDefault(config)
@@ -98,7 +124,7 @@ internal class GameEvents(private val app: Application, private val snapshot: Sn
                 }.onFailure { Log.w(TAG, "已忽略无效的装扮选择") }
             }
             3 -> if (settings.modSwitch && settings.showRecords && data.size <= 8192) {
-                main.post { showRecord(data.decodeToString()) }
+                main.post { if (settings.modSwitch && settings.showRecords) showRecord(data.decodeToString()) }
             }
             4 -> if (data.size <= 160) status(data.decodeToString())
             5 -> if (data.size <= LocalHelper.MAX_EVENT) assistant?.enqueue(data)
@@ -108,7 +134,7 @@ internal class GameEvents(private val app: Application, private val snapshot: Sn
     fun status(message: String) {
         Log.i(TAG, message)
         if (assistant != null && (message == "当前框架未启用原生模块接口" || message == "没有找到兼容的 ToLua 消息接口")) {
-            main.post { assistant.panel.show(Advice("未接入游戏", note = message, idle = true)) }
+            main.post { assistant?.panel?.show(Advice("未接入游戏", note = message, idle = true)) }
         }
         if (settings.showStatus) main.post { Toast.makeText(app, "雀魂 Max · $message", Toast.LENGTH_SHORT).show() }
     }

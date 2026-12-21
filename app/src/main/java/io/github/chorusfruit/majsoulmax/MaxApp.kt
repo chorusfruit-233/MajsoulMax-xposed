@@ -13,7 +13,9 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -60,6 +62,13 @@ class MaxApp : Application(), XposedServiceHelper.OnServiceListener {
     var snapshot by mutableStateOf<Snapshot?>(null)
         private set
     var draft by mutableStateOf(Config())
+        private set
+    var reviewingImport by mutableStateOf(false)
+        private set
+    var saveFailed by mutableStateOf(false)
+        private set
+    private var pending: Job? = null
+    private var editNumber = 0L
     var framework by mutableStateOf(Framework())
         private set
     var updating by mutableStateOf(false)
@@ -138,20 +147,71 @@ class MaxApp : Application(), XposedServiceHelper.OnServiceListener {
         if (service === active) framework = state
     }
 
-    fun save() {
+    fun edit(value: Config, imported: Boolean = false) {
+        pending?.cancel()
+        pending = null
+        editNumber++
+        draft = value
+        saveFailed = false
+        reviewingImport = (imported || reviewingImport) && value != snapshot?.config
+        if (reviewingImport) return
+        pending = scope.launch {
+            delay(300)
+            pending = null
+            save(automatic = true)
+        }
+    }
+
+    fun discard() {
+        pending?.cancel()
+        pending = null
+        editNumber++
+        draft = checkNotNull(snapshot).config
+        saveFailed = false
+        reviewingImport = false
+    }
+
+    fun flush() {
+        if (pending != null) save(automatic = true)
+    }
+
+    fun save(automatic: Boolean = false) {
+        pending?.cancel()
+        pending = null
+        val number = editNumber
         val copy = draft
+        // A clean manual save means "reapply", overriding local selections.
+        val reapply = !automatic && copy == snapshot?.config
         scope.launch {
             lock.withLock {
+                if (number != editNumber || automatic && reviewingImport) return@withLock
                 runCatching {
+                    val previous = checkNotNull(snapshot)
                     val config = copy.checked()
-                    persist(Snapshot(config, checkNotNull(snapshot).catalog, UUID.randomUUID().toString()))
-                    if (draft == copy) draft = config
-                    message = when {
-                        framework.synced -> "已同步，重启游戏后应用"
+                    if (config != previous.config || reapply) {
+                        val revision = if (reapply || config.profile != previous.config.profile) {
+                            UUID.randomUUID().toString()
+                        } else previous.revision
+                        persist(previous.copy(config = config, revision = revision))
+                    }
+                    if (number != editNumber) return@withLock
+                    draft = config
+                    reviewingImport = false
+                    saveFailed = false
+                    if (!automatic) message = when {
+                        framework.synced -> "已同步，游戏将自动读取新配置"
                         framework.api == 0 -> "已保存到本机，等待框架连接"
                         else -> "已保存到本机，同步失败。请检查框架后刷新状态"
                     }
-                }.onFailure { message = it.message ?: "保存失败" }
+                }.onFailure {
+                    if (number == editNumber) {
+                        saveFailed = true
+                        message = when {
+                            runCatching { copy.settings.endpoint() }.isFailure -> "未保存，请检查「牌局」中的本机地址"
+                            else -> it.message ?: "保存失败，请重试"
+                        }
+                    }
+                }
             }
         }
     }
@@ -166,12 +226,19 @@ class MaxApp : Application(), XposedServiceHelper.OnServiceListener {
     }
 
     fun reset() {
+        pending?.cancel()
+        pending = null
+        val number = ++editNumber
         scope.launch {
             lock.withLock {
                 runCatching {
                     val fresh = withContext(Dispatchers.IO) { defaults.copy(revision = UUID.randomUUID().toString()) }
                     persist(fresh)
-                    draft = fresh.config
+                    if (number == editNumber) {
+                        draft = fresh.config
+                        reviewingImport = false
+                        saveFailed = false
+                    }
                     initializationError = false
                     message = "已恢复内置配置和索引"
                 }.onFailure { message = "无法恢复内置配置" }
@@ -189,7 +256,7 @@ class MaxApp : Application(), XposedServiceHelper.OnServiceListener {
                 lock.withLock {
                     if (next != null && snapshot?.catalog == current.catalog) {
                         persist(checkNotNull(snapshot).copy(catalog = next))
-                        message = "索引已更新至 ${next.version}，重启游戏后应用"
+                        message = "索引已更新至 ${next.version}"
                     } else {
                         message = "资源索引已是最新版本"
                     }

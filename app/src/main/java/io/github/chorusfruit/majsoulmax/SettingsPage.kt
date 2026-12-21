@@ -19,13 +19,13 @@ import kotlinx.serialization.encodeToString
 internal fun GamePage(app: MaxApp) {
     val p = app.draft.profile
     val s = app.draft.settings
-    fun profile(new: Profile) { app.draft = app.draft.copy(profile = new) }
-    fun settings(new: Settings) { app.draft = app.draft.copy(settings = new) }
+    fun profile(new: Profile) { app.edit(app.draft.copy(profile = new)) }
+    fun settings(new: Settings) { app.edit(app.draft.copy(settings = new)) }
     Section("内置麻将助手") {
         Toggle("麻将助手悬浮窗", s.panelSwitch, "比较切牌和进张，门清听牌时建议立直或暗听。") {
             settings(s.copy(panelSwitch = it))
         }
-        Caption("先显示切牌建议，再按本机速度逐摸推演，算力充足时可算至流局。新牌到来时优先处理。保存后重启游戏，拖动标题移动面板，轻点收起或展开。",
+        Caption("先显示切牌建议，再按本机速度逐摸推演，算力充足时可算至流局。新牌到来时优先处理。开关自动同步。拖动标题移动面板，轻点收起或展开。",
             Modifier.padding(bottom = 10.dp))
         DividerLine()
         Practice()
@@ -88,8 +88,8 @@ internal fun SettingsPage(app: MaxApp, catalog: Catalog) {
                     checkNotNull(app.contentResolver.openInputStream(uri))
                         .readLimited(MAX_CONFIG_BYTES).decodeToString(throwOnInvalidSequence = true)
                 }
-                app.draft = app.draft.importData(raw)
-                app.message = "已载入，请检查后保存更改"
+                app.edit(app.draft.importData(raw), imported = true)
+                app.message = if (app.reviewingImport) "已载入，请检查后点「确认导入」" else "配置与当前设置相同"
             }.onFailure { app.message = "导入失败，请检查 JSON 格式、装扮选择和本机地址" }
         }
     }
@@ -107,11 +107,11 @@ internal fun SettingsPage(app: MaxApp, catalog: Catalog) {
     }
     Section("模块行为") {
         Toggle("游戏内状态提示", settings.showStatus, "首次识别到兼容消息时提示") {
-            app.draft = app.draft.copy(settings = settings.copy(showStatus = it))
+            app.edit(app.draft.copy(settings = settings.copy(showStatus = it)))
         }
         DividerLine()
         Toggle("记住游戏内选择", settings.rememberChoices, "按客户端保存。重新应用模块配置会覆盖这些选择。") {
-            app.draft = app.draft.copy(settings = settings.copy(rememberChoices = it))
+            app.edit(app.draft.copy(settings = settings.copy(rememberChoices = it)))
         }
     }
     Section("资源索引") {
@@ -121,7 +121,7 @@ internal fun SettingsPage(app: MaxApp, catalog: Catalog) {
             Modifier.padding(bottom = 8.dp))
         DividerLine()
         Toggle("自动检查更新", settings.autoUpdate, "打开设置应用时访问 GitHub，每天最多检查一次") {
-            app.draft = app.draft.copy(settings = settings.copy(autoUpdate = it))
+            app.edit(app.draft.copy(settings = settings.copy(autoUpdate = it)))
         }
         OutlinedButton(onClick = app::updateCatalog, enabled = !app.updating, modifier = Modifier.fillMaxWidth()) {
             Text(if (app.updating) "正在检查…" else "检查资源更新")

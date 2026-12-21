@@ -22,6 +22,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.core.view.descendants
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
+import kotlinx.serialization.encodeToString
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -256,6 +257,63 @@ class FloatingPanelTest {
         compose.runOnIdle {
             assertNull(text("打 八索"))
             assistant.stop()
+        }
+    }
+
+    @Test fun livePreferencesEnablePreserveAndStopAnAlreadyRunningPanel() {
+        assumeTrue(System.getProperty("os.name") == "Linux")
+        val app = ready()
+        val cold = app.snapshot!!.copy(config = Config(settings = Settings(modSwitch = false)))
+        val on = cold.copy(config = cold.config.copy(settings = cold.config.settings.copy(panelSwitch = true)))
+        val prefs = app.getSharedPreferences("remote-test", 0)
+        val events = GameEvents(app, cold)
+        val applied = mutableListOf<Snapshot>()
+        val listener = LivePreferences(prefs, { cold }) {
+            assertEquals(Looper.getMainLooper(), Looper.myLooper())
+            applied.add(it)
+            events.update(it)
+        }
+        fun send(value: Snapshot) = assertTrue(prefs.syncSnapshot(json.encodeToString(value), false))
+        compose.runOnIdle {
+            events.onActivityResumed(compose.activity)
+            listener.start()
+            assertNull(text("●  等待开局"))
+            send(on)
+        }
+        waitFor { text("●  等待开局") != null }
+        compose.runOnIdle {
+            val start = """{"name":"start","self":0,"players":4,"dealer":0,
+                "tiles":["1m","2m","3m","4p","5p","6p","6s","7s","8s","5z","5z","3m","4m","7z"]}"""
+            events.accept(5, start.toByteArray())
+        }
+        waitFor { text("打 红中") != null }
+        val edited = on.copy(config = on.config.copy(profile = on.config.profile.copy(nickname = "新装扮")))
+        val heading = compose.runOnIdle {
+            val heading = checkNotNull(text("打 红中"))
+            prefs.edit().putString("unrelated", "ignored").commit()
+            send(on)
+            prefs.edit().putString(SNAPSHOT, "{").commit()
+            send(edited)
+            heading
+        }
+        waitFor { applied.last() == edited }
+        compose.runOnIdle {
+            assertSame(heading, text("打 红中"))
+            assertEquals(listOf(cold, on, edited), applied)
+            send(cold)
+        }
+        waitFor { text("打 红中") == null }
+        compose.runOnIdle { send(on) }
+        waitFor { text("●  等待开局") != null }
+        compose.runOnIdle {
+            assertNull(text("打 红中"))
+            assertEquals(1, root.descendants.filterIsInstance<TextView>().count { it.text == "●  等待开局" })
+            prefs.edit().remove(SNAPSHOT).commit()
+        }
+        waitFor { applied.last() == cold && text("●  等待开局") == null }
+        compose.runOnIdle {
+            prefs.unregisterOnSharedPreferenceChangeListener(listener)
+            app.unregisterActivityLifecycleCallbacks(events)
         }
     }
 

@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -62,21 +63,18 @@ class SettingsUiTest {
         }
         compose.onNodeWithText("绀碧之界").assertIsDisplayed()
         assertNoResourceNumbers()
-        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
-        compose.onNodeWithText("还有未保存的更改").assertIsDisplayed()
-        compose.onNodeWithText("继续编辑").performClick()
-        compose.onNodeWithText("保存更改").performClick()
+        shadowOf(Looper.getMainLooper()).idleFor(350, TimeUnit.MILLISECONDS)
         compose.waitUntil(15000) {
             shadowOf(Looper.getMainLooper()).idle()
-            app.snapshot?.config?.profile?.mainChar == 20000125 || app.message.isNotEmpty()
+            app.snapshot?.config?.profile?.skin(20000125) == 40012503 || app.saveFailed
         }
+        compose.onNodeWithText("已存本机 · 待同步").assertIsDisplayed()
         assertEquals(app.message, 20000125, app.snapshot?.config?.profile?.mainChar)
         assertFalse(app.framework.synced)
         val stored = app.getSharedPreferences(PREFERENCES, 0).getString(SNAPSHOT, null)
         val restored = json.decodeFromString<Snapshot>(checkNotNull(stored)).config.profile
         assertEquals(20000125, restored.mainChar)
         assertEquals(40012503, restored.skin(restored.mainChar))
-        compose.mainClock.advanceTimeBy(5000) // Allow the save snackbar to leave the window.
         compose.onNodeWithText("牌局").performClick()
         compose.onNodeWithText("消息类型").performScrollTo().assertIsDisplayed().performClick()
         compose.onNodeWithText("座位顺序与规则").performScrollTo().assertIsDisplayed()
@@ -84,6 +82,55 @@ class SettingsUiTest {
         compose.onNodeWithText("恢复内置配置").performScrollTo().assertIsDisplayed().performClick()
         compose.onNodeWithText("取消").performClick()
         assertEquals(20000125, app.draft.profile.mainChar)
+    }
+
+    @Test fun quickEditsFlushLatestAndKeepRememberedChoicesUntilReapplied() {
+        val app = ready()
+        val original = checkNotNull(app.snapshot)
+        val changed = original.config.copy(settings = original.config.settings.copy(panelSwitch = true))
+        compose.runOnIdle {
+            app.edit(changed)
+            app.edit(original.config)
+            app.edit(changed)
+            app.flush()
+        }
+        compose.waitUntil(15000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            app.snapshot?.config == changed
+        }
+        assertEquals(original.revision, app.snapshot!!.revision)
+        compose.runOnIdle { app.save() }
+        compose.waitUntil(15000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            app.snapshot!!.revision != original.revision
+        }
+        assertEquals(changed, app.snapshot!!.config)
+    }
+
+    @Test fun invalidEditsAndUnconfirmedImportsDoNotReplaceSavedConfig() {
+        val app = ready()
+        val original = checkNotNull(app.snapshot)
+        val imported = original.config.copy(profile = original.config.profile.copy(nickname = "测试"))
+        compose.runOnIdle {
+            app.edit(imported.copy(settings = imported.settings.copy(apiUrl = "http://")))
+            app.flush()
+            assertTrue(app.saveFailed)
+            assertEquals(original, app.snapshot)
+            app.edit(imported, imported = true)
+            app.flush()
+        }
+        shadowOf(Looper.getMainLooper()).idleFor(500, TimeUnit.MILLISECONDS)
+        assertEquals(original, app.snapshot)
+        compose.onNodeWithText("确认导入").assertIsDisplayed()
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithText("还有未保存的更改").assertIsDisplayed()
+        compose.onNodeWithText("继续编辑").performClick()
+        compose.onNodeWithText("确认导入").performClick()
+        compose.waitUntil(15000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            app.snapshot?.config == imported && !app.reviewingImport
+        }
+        assertNotEquals(original.revision, app.snapshot!!.revision)
     }
 
     @Test fun namesFollowRoleChangesAndMultiSelections() {

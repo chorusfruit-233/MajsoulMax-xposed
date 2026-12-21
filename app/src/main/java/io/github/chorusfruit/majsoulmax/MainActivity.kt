@@ -37,6 +37,11 @@ class MainActivity : ComponentActivity() {
         setContent { MaxScreen(application as MaxApp, ::finish) }
     }
 
+    override fun onPause() {
+        (application as MaxApp).flush()
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
         (application as MaxApp).refresh()
@@ -76,18 +81,25 @@ internal fun MaxScreen(app: MaxApp, exit: () -> Unit) {
         val saved = app.snapshot
         val dirty = saved != null && app.draft != saved.config
         var confirmDiscard by rememberSaveable { mutableStateOf(false) }
-        BackHandler(enabled = dirty) { confirmDiscard = true }
+        BackHandler(enabled = dirty) {
+            if (app.reviewingImport || app.saveFailed || runCatching { app.draft.checked() }.isFailure) {
+                confirmDiscard = true
+            } else {
+                app.flush()
+                exit()
+            }
+        }
         if (confirmDiscard && saved != null) AlertDialog(
             onDismissRequest = { confirmDiscard = false },
             title = { Text("还有未保存的更改") },
-            text = { Text("退出会丢失这次修改。可继续编辑并点「保存更改」。") },
+            text = { Text("退出会丢失这次修改。可以继续编辑或放弃更改。") },
             confirmButton = {
                 TextButton(onClick = { confirmDiscard = false }) { Text("继续编辑") }
             },
             dismissButton = {
                 TextButton(onClick = {
                     confirmDiscard = false
-                    app.draft = saved.config
+                    app.discard()
                     exit()
                 }) { Text("放弃并退出") }
             },
@@ -99,8 +111,22 @@ internal fun MaxScreen(app: MaxApp, exit: () -> Unit) {
                     verticalAlignment = Alignment.CenterVertically) {
                     Image(painterResource(R.drawable.ic_module), null, Modifier.size(36.dp))
                     Spacer(Modifier.width(10.dp))
-                    Text("雀魂 Max", fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    if (dirty) Button(onClick = { app.save() }) { Text("保存更改") }
+                    Column(Modifier.weight(1f)) {
+                        Text("雀魂 Max", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                        if (saved != null) {
+                            val status = when {
+                                app.saveFailed -> "未保存，请检查配置"
+                                app.reviewingImport -> "待确认导入"
+                                dirty -> "正在自动保存…"
+                                app.framework.synced -> "已同步至框架"
+                                else -> "已存本机 · 待同步"
+                            }
+                            Caption(status)
+                        }
+                    }
+                    if (dirty) Button(onClick = { app.save() }) {
+                        Text(if (app.reviewingImport) "确认导入" else "立即保存")
+                    }
                     else if (saved != null) TextButton(onClick = { app.save() }) { Text("重新应用") }
                 }
             },
@@ -190,7 +216,9 @@ private fun Overview(app: MaxApp) {
         !framework.synced -> "配置尚未同步" to "请检查框架是否支持远程偏好设置。"
         active == 0 -> "选择客户端" to "请在模块作用域中勾选已安装的雀魂客户端。"
         !settings.active -> "功能已关闭" to "可单独启用装扮、悬浮面板或外接助手。"
-        else -> "已同步配置" to "已勾选 $active 个客户端。完全退出并重启游戏后生效。"
+        framework.running.any { it in clients && it in framework.scope } ->
+            "已同步配置" to "已加载的客户端会自动读取更改。装扮在下次读取资料时更新。"
+        else -> "已同步配置" to "已勾选 $active 个客户端。启动游戏后自动读取配置。"
     }
     Surface(shape = RoundedCornerShape(24.dp), color = jade, contentColor = Color.White) {
         Column(Modifier.fillMaxWidth().padding(22.dp)) {
@@ -207,15 +235,15 @@ private fun Overview(app: MaxApp) {
     }
     Section("功能开关") {
         Toggle("本地装扮", settings.modSwitch, "仅影响本机画面，不改变账号资产。") {
-            app.draft = app.draft.copy(settings = settings.copy(modSwitch = it))
+            app.edit(app.draft.copy(settings = settings.copy(modSwitch = it)))
         }
         DividerLine()
         Toggle("麻将助手悬浮窗", settings.panelSwitch, "游戏内直接分析手牌，可在「牌局」中离线试算。") {
-            app.draft = app.draft.copy(settings = settings.copy(panelSwitch = it))
+            app.edit(app.draft.copy(settings = settings.copy(panelSwitch = it)))
         }
         DividerLine()
         Toggle("外接助手", settings.helperSwitch, "将选定事件发送给本机另行启动的 HTTP 服务。") {
-            app.draft = app.draft.copy(settings = settings.copy(helperSwitch = it))
+            app.edit(app.draft.copy(settings = settings.copy(helperSwitch = it)))
         }
     }
     Section("客户端作用域") {
@@ -233,5 +261,5 @@ private fun Overview(app: MaxApp) {
         }
         TextButton(onClick = app::refresh, modifier = Modifier.align(Alignment.End)) { Text("刷新状态") }
     }
-    Caption("进程加载后，还需游戏版本提供兼容的 ToLua 接口。请留意游戏内的连接提示。")
+    Caption("修改会自动保存并同步。首次启用模块、升级安装包或更改作用域后，请重启游戏。")
 }

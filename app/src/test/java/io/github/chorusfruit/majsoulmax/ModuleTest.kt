@@ -17,6 +17,24 @@ class ModuleTest {
             call(method.name, args ?: emptyArray())
         } as T
 
+    @Test fun oldFramesCanOnlyAdvanceAnUninterruptedPrivatePanel() {
+        val versions = EventVersions()
+        versions.advance(panel = true)
+        versions.advance(panel = true)
+        for (kind in 1..4) {
+            assertFalse(versions.accepts(kind, 1))
+            assertTrue(versions.accepts(kind, 2))
+        }
+        assertTrue(versions.accepts(5, 1))
+        assertFalse(versions.accepts(5, 3))
+        versions.advance(panel = false)
+        assertFalse(versions.accepts(5, 2))
+        versions.advance(panel = true)
+        assertFalse(versions.accepts(5, 2))
+        assertFalse(versions.accepts(5, 3))
+        assertTrue(versions.accepts(5, 4))
+    }
+
     @Test fun failedRemoteWriteIsRetriedEvenIfCached() {
         var commits = 0
         var cache: String? = null

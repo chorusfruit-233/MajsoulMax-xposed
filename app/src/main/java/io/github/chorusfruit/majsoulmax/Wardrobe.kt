@@ -140,7 +140,7 @@ internal fun Wardrobe(app: MaxApp, catalog: Catalog) {
     val allSkins = remember(skinOptions) { skinOptions.values.map { it.choice } }
     val backgrounds = remember(catalog, names) { names.backgroundsFor(catalog) }
     val skins = remember(main, catalog) { catalog.skin.filter { validSkin(main, it) } }
-    fun set(next: Profile) { app.draft = app.draft.copy(profile = next) }
+    fun set(next: Profile) { app.edit(app.draft.copy(profile = next)) }
     if (remember(catalog, names) { names.missingNames(catalog) }) {
         Caption("部分新装扮尚无名称，已暂时隐藏。更新应用后即可查看，已保存的选择不受影响。")
     }
@@ -192,7 +192,7 @@ internal fun Wardrobe(app: MaxApp, catalog: Catalog) {
         }
     }
     Presets(p, catalog, names, ::set)
-    Caption("保存后重启游戏。重新应用这里的配置会覆盖游戏内记住的本地选择。")
+    Caption("修改会自动保存，游戏下次读取相应资料时更新显示。修改装扮或点「重新应用」会覆盖游戏内记住的本地选择。")
 }
 
 @Composable

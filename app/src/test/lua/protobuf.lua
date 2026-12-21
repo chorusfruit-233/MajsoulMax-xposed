@@ -249,6 +249,26 @@ end)
 assert(localFeed[#localFeed].name=="sync")
 roundtrip("ActionNewRound", initial)
 assert(localFeed[#localFeed].name=="restore" and localFeed[#localFeed].actions[1].tiles[1]=="1m")
+-- The same typed classes must pick up new settings, including when other
+-- features are disabled. Check for duplicate delivery after repeated edits.
+local priorHTTP, priorPanel, priorChoices = #received, #localFeed, #choices
+tick({config={settings={modSwitch=false, panelSwitch=false, helperSwitch=false}}})
+local unchanged = roundtrip("ResAccountInfo", function(m) samplePlayer(m.account) end)
+assert(unchanged.account.nickname == "before")
+roundtrip("ActionNewRound", initial)
+roundtrip("ReqUseCommonView", function(m) m.index = 1 end)
+assert(#localFeed == priorPanel and #received == priorHTTP and #choices == priorChoices)
+for i=1,4 do
+    local nextConfig = read("config.json")
+    nextConfig.config.profile.nickname = "live"..i
+    tick(nextConfig)
+    local fresh = roundtrip("ResAccountInfo", function(m) samplePlayer(m.account) end)
+    assert(fresh.account.nickname == "live"..i)
+    roundtrip("ActionNewRound", initial)
+    roundtrip("ReqUseCommonView", function(m) m.index = 1 end)
+    assert(#localFeed == priorPanel+i and localFeed[#localFeed].self == 1)
+    assert(#received == priorHTTP+i and #choices == priorChoices+i)
+end
 local types = 0
 for _ in pairs(classes) do types = types + 1 end
 print("ToLua protobuf-lua integration OK", types, "types", #c.characters, "characters", #c.skins, "skins",

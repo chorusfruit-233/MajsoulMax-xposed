@@ -156,6 +156,7 @@ internal class TableAssistant(modulePath: String? = null) {
         // advance the table in order but do not start a new analysis.
         val deadline = System.nanoTime() + 80_000_000L
         fun schedule(data: ByteArray) = worker.execute {
+            if (worker.isShutdown) return@execute
             val advice = MahjongEngine.read(data, applyOnly = generation.get() != index)
             if (generation.get() != index) return@execute
             ui.post {

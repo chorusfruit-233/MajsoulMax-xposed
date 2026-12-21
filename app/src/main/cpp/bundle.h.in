@@ -18,6 +18,13 @@ end)()
 local adapter = (function()
 @ADAPTER@
 end)()
-local snapshot, emit = ...
-return adapter(json.decode(snapshot), emit, json, model, appearance, events, panel)
+local snapshot, emit, generation = ...
+local function dispatch(kind, data) emit(kind, data, generation) end
+local tick = adapter(json.decode(snapshot), dispatch, json, model, appearance, events, panel)
+return function(raw, nextGeneration)
+    if not raw then return tick() end
+    local pending = tick(json.decode(raw))
+    generation = nextGeneration
+    return pending
+end
 )maxlua";

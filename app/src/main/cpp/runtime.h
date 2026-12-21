@@ -12,7 +12,7 @@ struct Runtime {
     int (*checkstack)(lua_State*, int);
     int (*type)(lua_State*, int);
     void (*pushlightuserdata)(lua_State*, void*);
-    void (*pushboolean)(lua_State*, int);
+    void (*pushnumber)(lua_State*, double);
     void (*pushlstring)(lua_State*, const char*, size_t);
     void (*pushcclosure)(lua_State*, Callback, int);
     void (*pushvalue)(lua_State*, int);
@@ -23,6 +23,7 @@ struct Runtime {
     int (*pcall)(lua_State*, int, int, int);
     int (*loadbuffer)(lua_State*, const char*, size_t, const char*);
 
+    char generationKey; // A second, distinct Lua registry key for this runtime.
     bool resolve(void* handle);
-    bool visit(lua_State* state, const char* config, size_t length, Callback emit);
+    bool visit(lua_State* state, const char* config, size_t length, Callback emit, int generation = 1);
 };

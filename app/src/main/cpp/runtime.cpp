@@ -17,7 +17,7 @@ bool Runtime::resolve(void* handle) {
     LOAD(checkstack, "lua_checkstack");
     LOAD(type, "lua_type");
     LOAD(pushlightuserdata, "lua_pushlightuserdata");
-    LOAD(pushboolean, "lua_pushboolean");
+    LOAD(pushnumber, "lua_pushnumber");
     LOAD(pushlstring, "lua_pushlstring");
     LOAD(pushcclosure, "lua_pushcclosure");
     LOAD(pushvalue, "lua_pushvalue");
@@ -31,22 +31,29 @@ bool Runtime::resolve(void* handle) {
     return true;
 }
 
-bool Runtime::visit(lua_State* state, const char* config, size_t length, Callback emit) {
-    if (!state || !checkstack(state, 8)) return false;
+bool Runtime::visit(lua_State* state, const char* config, size_t length, Callback emit, int generation) {
+    if (!state || generation <= 0 || !checkstack(state, 8)) return false;
     const int top = gettop(state);
+    // Each VM has its own registry, even if Unity reuses a lua_State address.
+    // A positive generation is idle. A negative one still scans for classes.
+    pushlightuserdata(state, &generationKey);
+    rawget(state, registry);
+    const double previous = tonumber(state, -1);
+    settop(state, top);
+    if (previous == generation) return true;
 
-    // The registry belongs to this state. Reloading Unity creates a fresh registry,
-    // even when the allocator recycles the lua_State pointer.
     pushlightuserdata(state, this);
     rawget(state, registry);
     bool ok = true;
-    if (type(state, -1) == nil) {
+    const bool first = type(state, -1) != function;
+    if (first) {
         settop(state, top);
         ok = loadbuffer(state, kBundle, sizeof(kBundle) - 1, "@MajsoulMax") == 0;
         if (ok) {
             pushlstring(state, config, length);
             pushcclosure(state, emit, 0);
-            ok = pcall(state, 2, 1, 0) == 0 && type(state, -1) == function;
+            pushnumber(state, generation);
+            ok = pcall(state, 3, 1, 0) == 0 && type(state, -1) == function;
         }
         if (ok) {
             pushlightuserdata(state, this);
@@ -54,17 +61,18 @@ bool Runtime::visit(lua_State* state, const char* config, size_t length, Callbac
             rawset(state, registry);
         }
     }
-    if (ok && type(state, -1) == function) {
-        ok = pcall(state, 0, 1, 0) == 0;
-        if (ok && type(state, -1) == nil) { // Finished installing (or timed out).
-            pushlightuserdata(state, this);
-            pushboolean(state, 0);
-            rawset(state, registry);
+    if (ok) {
+        const bool reload = !first && previous != -generation;
+        if (reload) {
+            pushlstring(state, config, length);
+            pushnumber(state, generation);
         }
+        ok = pcall(state, reload ? 2 : 0, 1, 0) == 0;
     }
-    if (!ok) {
-        pushlightuserdata(state, this);
-        pushboolean(state, 0);
+    const bool scanning = ok && type(state, -1) != nil;
+    if (!scanning || previous != -generation) {
+        pushlightuserdata(state, &generationKey);
+        pushnumber(state, scanning ? -generation : generation);
         rawset(state, registry);
     }
     settop(state, top);

@@ -1,9 +1,8 @@
 -- Local presentation only. No serialization or network transport is replaced here.
-return function(snapshot, M, emit, json, choose)
+return function(snapshot, M, emit, json, choose, me)
     local config, catalog = snapshot.config, snapshot.catalog
     local p, options = config.profile, config.settings
     local characters, skins = M.index(catalog.character), M.index(catalog.skin)
-    local me
     local routes, choices = {}, {}
 
     local function skinFor(id)

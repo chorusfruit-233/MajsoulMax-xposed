@@ -1,24 +1,44 @@
 -- A ToLua protobuf-lua message exposes its methods on the class metatable.
 -- Operate after successful parsing and return every value from the host unchanged.
 return function(snapshot, emit, json, M, appearance, events, panelEvents)
-    local settings = snapshot.config.settings
-    local draw, choices, observe = {}, {}, nil
-    if settings.modSwitch then
-        -- Private PRNG: local appearance rolls must not consume the game's random sequence.
-        local seed = os and os.time and os.time() % 2147483646 + 1 or 1
-        draw, choices, observe = appearance(snapshot, M, emit, json, function(count)
-            seed = (seed * 16807) % 2147483647
-            return seed % count + 1
-        end)
+    local settings, draw, choices, observe, helper, panel, targets
+    local seen, registered = {}, {}
+    -- Factory-only message classes may never appear in package.loaded.
+    local generated = setmetatable({}, {__mode="k"})
+    local announced, warned, frame, account = false, false, 0, nil
+    local feed, clearRestore
+    if panelEvents then
+        feed, clearRestore = panelEvents(M, function(kind, data)
+            if settings.panelSwitch then emit(kind, data) end
+        end, json)
     end
-    if not settings.rememberChoices then choices = {} end
-    local helper = events(settings, M, emit, json)
-    local panel = settings.panelSwitch and panelEvents(M, emit, json) or {}
-    local seen, registered, targets = {}, {}, {}
-    local announced, warned = false, false
-    for _, map in ipairs({draw, choices, helper, panel}) do
-        for name in pairs(map) do targets[name] = true end
+
+    -- Existing class wrappers dispatch through these upvalues. Build a full
+    -- replacement first. Keep the private seat and active round across edits.
+    local function apply(next)
+        local options = next.config.settings
+        local routes, requests, onChoice = {}, {}, nil
+        if options.modSwitch then
+            -- Private PRNG: appearance rolls must not consume the game's random sequence.
+            local seed = os and os.time and os.time() % 2147483646 + 1 or 1
+            routes, requests, onChoice = appearance(next, M, emit, json, function(count)
+                seed = (seed * 16807) % 2147483647
+                return seed % count + 1
+            end, account)
+        end
+        if not options.rememberChoices then requests = {} end
+        local outgoing = events(options, M, emit, json)
+        local incoming = options.panelSwitch and feed or {}
+        local wanted = {ResLogin=true, ResAuthGame=true}
+        for _, map in ipairs({routes, requests, outgoing, incoming}) do
+            for name in pairs(map) do wanted[name] = true end
+        end
+        if settings and settings.panelSwitch ~= options.panelSwitch and clearRestore then clearRestore() end
+        settings, draw, choices, observe = options, routes, requests, onChoice
+        helper, panel, targets = outgoing, incoming, wanted
+        frame, warned = 0, false
     end
+    apply(snapshot)
 
     local function warning()
         if not warned then
@@ -30,16 +50,23 @@ return function(snapshot, emit, json, M, appearance, events, panelEvents)
     local function received(name, obj)
         local err = M.optional(obj, "error")
         if err and err.code and err.code ~= 0 then return end
-        if panel[name] and not pcall(panel[name], obj) then
+        local identity = name == "ResLogin" or name == "ResAuthGame"
+        if name == "ResLogin" then account = (obj.account_id or 0) > 0 and obj.account_id or nil end
+        local project = panel[name] or (identity and feed and feed[name])
+        if project and not pcall(project, obj) and settings.panelSwitch then
             emit(5, '{"name":"sync"}')
             warning()
         end
         if helper[name] and not pcall(helper[name], obj) then warning() end
         if draw[name] then draw[name](obj) end
-        if not announced then
+        if not announced and (panel[name] or helper[name] or draw[name]) then
             announced = true
             emit(4, "已接入游戏数据")
         end
+    end
+
+    local function selected(name, obj)
+        if choices[name] then observe(name, obj) end
     end
 
     local function wrap(member, key, name, callback)
@@ -62,8 +89,8 @@ return function(snapshot, emit, json, M, appearance, events, panelEvents)
         if rawget(member, "type") ~= class or type(rawget(member, "__call")) ~= "function" then return end
         local installed
         if choices[name] then
-            installed = wrap(member, "SerializeToString", name, observe)
-            installed = wrap(member, "SerializeToIOString", name, observe) or installed
+            installed = wrap(member, "SerializeToString", name, selected)
+            installed = wrap(member, "SerializeToIOString", name, selected) or installed
         else
             installed = wrap(member, "ParseFromString", name, received)
             installed = wrap(member, "MergeFromString", name, received) or installed
@@ -91,16 +118,21 @@ return function(snapshot, emit, json, M, appearance, events, panelEvents)
             if type(descriptor) == "table" then
                 local name = descriptor.name
                 local full = descriptor.full_name
-                if targets[name] and (not full or full == name or full == "lq." .. name or full == ".lq." .. name) then
-                    if not pcall(bind, name, class) then warning() end
+                if type(name) == "string" and type(class) == "table"
+                    and (not full or full == name or full == "lq." .. name or full == ".lq." .. name) then
+                    generated[class] = name
+                    if targets[name] and not pcall(bind, name, class) then warning() end
                 end
             end
             return class
         end
     end
 
-    local frame = 0
-    return function()
+    return function(next)
+        if next then
+            apply(next)
+            for class, name in pairs(generated) do bind(name, class) end
+        end
         frame = frame + 1
         if frame > 8 and frame % 60 ~= 0 then return true end
         local loaded = package.loaded
@@ -122,7 +154,9 @@ return function(snapshot, emit, json, M, appearance, events, panelEvents)
             and (registered.ResAuthGame or not targets.ResAuthGame)
             and (registered.ActionNewRound or not targets.ActionNewRound) then return nil end
         if frame >= 7200 then
-            if not announced then emit(4, "没有找到兼容的 ToLua 消息接口") end
+            if not announced and (settings.modSwitch or settings.panelSwitch or settings.helperSwitch) then
+                emit(4, "没有找到兼容的 ToLua 消息接口")
+            end
             return nil
         end
         return true
