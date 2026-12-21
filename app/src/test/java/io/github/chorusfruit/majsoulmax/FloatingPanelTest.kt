@@ -1,11 +1,15 @@
 package io.github.chorusfruit.majsoulmax
 
+import android.graphics.Rect
+import android.graphics.Region
 import android.os.Looper
 import android.text.Spanned
 import android.text.style.ReplacementSpan
 import android.view.MotionEvent
 import android.view.View
+import android.view.SurfaceView
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.widget.TextView
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -24,6 +28,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "zh-rCN-w390dp-h840dp-xhdpi")
@@ -256,6 +261,99 @@ class FloatingPanelTest {
             events.onActivityResumed(compose.activity)
             assertNull(text("本局结束"))
             app.unregisterActivityLifecycleCallbacks(events)
+        }
+    }
+
+    // Dispatch through the decor, so a second drag must hit the panel at
+    // its new location. A SurfaceView's transparent region is recomputed
+    // during layout. Merely changing View.x/y would leave the last region.
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(sdk = [35], qualifiers = "zh-rCN-w800dp-h390dp-land-xhdpi")
+    fun dragUpdatesLayoutAndSurfaceRegionAcrossTheGameWindow() {
+        ready()
+        val panel = FloatingPanel()
+        val surface = SurfaceView(compose.activity)
+        val seen = Rect()
+        lateinit var box: View
+        val listener = ViewTreeObserver.OnGlobalLayoutListener {
+            val transparent = Region(0, 0, root.width, root.height)
+            box.gatherTransparentRegion(transparent)
+            val covered = Region(0, 0, root.width, root.height)
+            covered.op(transparent, Region.Op.DIFFERENCE)
+            seen.set(covered.bounds)
+        }
+        compose.runOnIdle {
+            root.addView(surface, ViewGroup.LayoutParams(-1, -1))
+            panel.show(Advice("打 八索", metric = "2 向听"))
+            panel.attach(compose.activity)
+            box = root.getChildAt(root.childCount - 1)
+            root.viewTreeObserver.addOnGlobalLayoutListener(listener)
+        }
+        fun checkVisible() {
+            compose.waitForIdle()
+            compose.runOnIdle {
+                val visible = Rect()
+                assertTrue(box.getGlobalVisibleRect(visible))
+                assertTrue("surface mask $seen misses panel $visible", seen.contains(visible))
+                assertEquals(box.width, visible.width())
+                assertEquals(box.height, visible.height())
+                assertEquals(box.x, box.left.toFloat(), 0f)
+                assertEquals(box.y, box.top.toFloat(), 0f)
+            }
+        }
+        fun drag(toX: Float, toY: Float) {
+            compose.runOnIdle {
+                val handle = text("●  麻将助手") ?: text("●  打 八索")!!
+                val origin = Rect()
+                assertTrue(handle.getGlobalVisibleRect(origin))
+                val x = origin.exactCenterX()
+                val y = origin.exactCenterY()
+                fun send(action: Int, px: Float, py: Float) {
+                    val e = MotionEvent.obtain(10, 20, action, px, py, 0)
+                    try {
+                        assertTrue(root.dispatchTouchEvent(e))
+                    } finally {
+                        e.recycle()
+                    }
+                }
+                send(MotionEvent.ACTION_DOWN, x, y)
+                send(MotionEvent.ACTION_MOVE, toX, toY)
+                send(MotionEvent.ACTION_UP, toX, toY)
+            }
+            checkVisible()
+        }
+        // Seed the mask at the initial position. Only a new layout may
+        // refresh it after each subsequent drag.
+        compose.runOnIdle {
+            listener.onGlobalLayout()
+            assertFalse(seen.isEmpty)
+        }
+        val w = root.width.toFloat()
+        val h = root.height.toFloat()
+        drag(w, h)
+        assertTrue("panel at ${box.left},${box.top} on $w x $h", box.right > w * 0.8f && box.bottom > h * 0.8f)
+        compose.runOnIdle {
+            panel.show(Advice("打 八索", waits = "一万 二万 三万", note = "更新建议"), preserveScroll = true)
+        }
+        checkVisible()
+        assertTrue("panel at ${box.left},${box.top} on $w x $h", box.right > w * 0.8f && box.bottom > h * 0.8f)
+        compose.runOnIdle { control("收起面板").performClick() }
+        checkVisible()
+        drag(w, 0f)
+        assertTrue(box.right > w * 0.8f && box.top < h * 0.2f)
+        drag(0f, h)
+        assertTrue(box.left < w * 0.2f && box.bottom > h * 0.8f)
+        drag(0f, 0f)
+        assertTrue(box.left < w * 0.2f && box.top < h * 0.2f)
+        compose.runOnIdle { text("●  打 八索")!!.performClick() }
+        checkVisible()
+        drag(w / 2, h / 2)
+        assertTrue(box.left < w / 2 && box.right > w / 2)
+        compose.runOnIdle {
+            root.viewTreeObserver.removeOnGlobalLayoutListener(listener)
+            panel.detach()
+            root.removeView(surface)
         }
     }
 

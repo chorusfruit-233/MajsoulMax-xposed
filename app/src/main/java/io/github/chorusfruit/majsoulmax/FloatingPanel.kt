@@ -216,16 +216,26 @@ internal class FloatingPanel(private val preview: Boolean = false, private val o
             val dy = (root.height - height - y0 - dp(8) - (i?.bottom ?: 0)).coerceAtLeast(0)
             if (left != null && dx > 0) xFraction = ((left - x0) / dx).coerceIn(0f, 1f)
             if (top != null && dy > 0) yFraction = ((top - y0) / dy).coerceIn(0f, 1f)
-            x = x0 + xFraction * dx
-            y = y0 + yFraction * dy
+            // A SurfaceView game can leave the window transparent outside the
+            // last laid-out panel. Move its actual bounds, including hit tests.
+            val moveX = x0 + (xFraction * dx).roundToInt() - this.left
+            val moveY = y0 + (yFraction * dy).roundToInt() - this.top
+            if (moveX == 0 && moveY == 0) return
+            if (moveX != 0) offsetLeftAndRight(moveX)
+            if (moveY != 0) offsetTopAndBottom(moveY)
+
+            // ViewRoot recomputes the SurfaceView transparent region after
+            // layout, not on a translation/invalidate alone. Coalesce moves
+            // into one traversal and never request another from onLayout.
+            if (left != null && !root.isLayoutRequested) root.requestLayout()
         }
 
         private inner class DragHandle(context: Context) : TextView(context) {
             private val slop = ViewConfiguration.get(context).scaledTouchSlop
             private var startX = 0f
             private var startY = 0f
-            private var panelLeft = 0f
-            private var panelTop = 0f
+            private var panelLeft = 0
+            private var panelTop = 0
             private var dragging = false
 
             override fun performClick() = super.performClick()
@@ -235,8 +245,8 @@ internal class FloatingPanel(private val preview: Boolean = false, private val o
                     MotionEvent.ACTION_DOWN -> {
                         startX = event.rawX
                         startY = event.rawY
-                        panelLeft = this@PanelView.x
-                        panelTop = this@PanelView.y
+                        panelLeft = this@PanelView.left
+                        panelTop = this@PanelView.top
                         dragging = false
                     }
                     MotionEvent.ACTION_MOVE -> {
