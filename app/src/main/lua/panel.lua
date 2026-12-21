@@ -65,8 +65,15 @@ return function(M, emit, json)
         local op = M.optional(msg, "operation")
         if op then
             row.self = me or op.seat or 0
+            -- A missing operation (e.g. replay) is different from a turn
+            -- where the game offered a discard but no riichi.
+            local ownTurn = kind == "start" or (kind == "draw" and row.seat == row.self)
+            if ownTurn and #(op.operation_list or {}) > 0 then row.noRiichi = true end
             for _, action in ipairs(op.operation_list or {}) do
                 if action.type == 1 and kind == "meld" then row.forbidden = M.list(action.combination)
+                elseif ownTurn and action.type == 7 then
+                    row.noRiichi = false
+                    row.riichiTiles = M.list(action.combination)
                 elseif kind == "discard" and (action.type == 2 or action.type == 3) then
                     row.calls = row.calls or {}
                     for _, combination in ipairs(action.combination or {}) do
@@ -77,6 +84,11 @@ return function(M, emit, json)
                 elseif action.type == 8 then row.tsumo = true
                 elseif action.type == 9 then row.ron = true end
             end
+        end
+        if kind == "start" then
+            local seat = row.self or (#row.tiles == 14 and row.dealer)
+            local score = seat and (msg.scores or {})[seat + 1]
+            if score then row.lowScore = score < 1000 end
         end
         return row
     end

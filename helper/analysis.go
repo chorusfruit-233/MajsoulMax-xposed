@@ -97,7 +97,7 @@ func practiceWith(hand string, plan *search) advice {
 		return bad
 	}
 	p.IsParent = true
-	r := round{p: p, players: 4, nextSeat: 1}
+	r := round{p: p, players: 4, nextSeat: 1, preview: true}
 	r.setWall(nil, openingWall(r.players))
 	copy(r.red[:], reds)
 	a := r.analyzeWith(plan)
@@ -248,6 +248,12 @@ func (r *round) describe(a advice, d danger, options []candidate) advice {
 	names, n := waitNames(best.mask, r.p.LeftTiles34)
 	a.Counts = fmt.Sprintf("%d 种 · %d 枚", n, best.count)
 	a.Waits = names
+	if !d.fold && best.choice.reason != "" {
+		a.Decision, a.Reason = "建议暗听", best.choice.reason
+		if best.choice.declare {
+			a.Decision = "建议立直"
+		}
+	}
 	var alternatives []string
 	for _, c := range options[1:] {
 		if len(alternatives) == 2 {
@@ -276,14 +282,12 @@ func (r *round) describe(a advice, d danger, options []candidate) advice {
 		a.Note = "片听 · 仅列有役待牌"
 	case best.orphans:
 		a.Note = "国士无双方向"
-	case best.shanten == 0 && !r.p.IsNaki() && !r.canReach() && best.point == 0:
-		a.Note = "余牌不足立直 · 留意自摸"
+	case best.shanten == 0 && !r.p.IsNaki() && !r.p.IsRiichi && r.me >= 0:
+		a.Note = r.declarationNote(best)
 	case best.point > 0 && !math.IsInf(best.point, 0) && r.players == 4:
 		label := "立直估点"
 		if r.p.IsNaki() {
 			label = "荣和估点"
-		} else if !r.canReach() {
-			label = "默听估点"
 		}
 		a.Note = fmt.Sprintf("%s  %.0f 点", label, math.Round(best.point/100)*100)
 	}

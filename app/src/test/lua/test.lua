@@ -264,6 +264,22 @@ test("private overlay does not enable forwarding or retain identity data", funct
     package.loaded.lq_private_pb = nil
 end)
 
+test("local riichi eligibility excludes balances and respects turn offers", function()
+    local data, emit = sink()
+    local routes = panel(M, emit, json)
+    local tiles = {}
+    for i=1,14 do tiles[i] = "1m" end
+    routes.ActionNewRound({tiles=tiles,ju=1,scores={900,1000,30000,40000},
+        operation={seat=1,operation_list={{type=7,combination={"0m","4z"}},{type=1}}}})
+    local a = json.decode(data[5][1])
+    assert(a.lowScore==false and not a.scores and a.noRiichi==false and a.riichiTiles[1]=="0m")
+    routes.ActionNewRound({tiles=tiles,ju=0,scores={999,20000,30000,40000}})
+    local b = json.decode(data[5][2])
+    assert(b.lowScore and not b.scores and b.noRiichi==nil)
+    routes.ActionDealTile({seat=0,tile="7z",operation={seat=0,operation_list={{type=1}}}})
+    assert(json.decode(data[5][3]).noRiichi)
+end)
+
 test("private panel distinguishes omitted wall counts from the last draw", function()
     local data, emit = sink()
     local routes = panel(M, emit, json)

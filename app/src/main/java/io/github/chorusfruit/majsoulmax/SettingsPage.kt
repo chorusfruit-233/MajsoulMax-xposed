@@ -22,7 +22,7 @@ internal fun GamePage(app: MaxApp) {
     fun profile(new: Profile) { app.draft = app.draft.copy(profile = new) }
     fun settings(new: Settings) { app.draft = app.draft.copy(settings = new) }
     Section("内置麻将助手") {
-        Toggle("麻将助手悬浮窗", s.panelSwitch, "切牌建议综合进张、打点和立直风险。") {
+        Toggle("麻将助手悬浮窗", s.panelSwitch, "比较切牌和进张，门清听牌时建议立直或暗听。") {
             settings(s.copy(panelSwitch = it))
         }
         Caption("先显示切牌建议，再按本机速度逐摸推演，算力充足时可算至流局。新牌到来时优先处理。保存后重启游戏，拖动标题移动面板，轻点收起或展开。",

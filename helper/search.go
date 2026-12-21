@@ -12,6 +12,7 @@ import (
 )
 
 type candidate struct {
+	choice                                  declaration
 	discard, shanten, count, dora           int
 	red, furiten, noYaku, partWait, orphans bool
 	mask                                    uint64 // improvement tiles, filtered to legal wins for a partial wait
@@ -58,7 +59,7 @@ func yakuMask(p model.PlayerInfo, mask uint64) uint64 {
 	return valid
 }
 
-func (r *round) evaluate(h hand, t int, red bool) candidate {
+func (r *round) evaluate(h hand, t int, red bool, d *danger) candidate {
 	p := r.p
 	if t >= 0 {
 		h = h.remove(t, p.HandTiles34[t])
@@ -77,7 +78,10 @@ func (r *round) evaluate(h hand, t int, red bool) candidate {
 	if c.count == 0 {
 		return c
 	}
-	if c.orphans {
+	closed := r.me >= 0 && !p.IsNaki() && !p.IsRiichi
+	if closed {
+		r.closedWait(&c, d)
+	} else if c.orphans {
 		c.point = float64(util.CalcPointRon(0, 0, 1, p.IsParent))
 	} else if r.me >= 0 {
 		if p.IsNaki() {
@@ -91,10 +95,8 @@ func (r *round) evaluate(h hand, t int, red bool) candidate {
 			c.mask, c.count = valid, n
 			c.point, _ = util.CalcAvgPoint(*p, w)
 			w = waits(valid, p.LeftTiles34)
-		} else if r.canReach() {
-			c.point, _ = util.CalcAvgRiichiPoint(*p, w)
 		} else {
-			c.point, _ = util.CalcAvgPoint(*p, w)
+			c.point, _ = util.CalcAvgRiichiPoint(*p, w)
 		}
 	}
 	// The upstream estimates are averages, not exact payments. Quantize
@@ -107,16 +109,14 @@ func (r *round) evaluate(h hand, t int, red bool) candidate {
 	c.score = (float64(c.count) + 0.15*rate) * math.Sqrt(max(c.point, 1000)/3900)
 	if c.furiten {
 		c.score *= 0.4
+	} else if closed && !c.orphans && !c.choice.declare {
+		// Tsumo-only copies are less accessible than ron-capable ones.
+		c.score *= 0.4 + 0.6*float64(copies(c.choice.ronMask, p.LeftTiles34))/float64(c.count)
 	}
 	return c
 }
 
 func (c *candidate) viable() bool { return c.count > 0 && !c.noYaku }
-
-// An established riichi still counts in the last few turns.
-func (r *round) canReach() bool {
-	return r.p.IsRiichi || !r.wallKnown || r.p.LeftDrawTilesCount >= 4
-}
 
 // Reuse a private scoring state for all branches of a single decision.
 func (r *round) scorer(tiles []int) *model.PlayerInfo {
@@ -124,7 +124,7 @@ func (r *round) scorer(tiles []int) *model.PlayerInfo {
 	p.HandTiles34 = tiles
 	p.NumRedFives = make([]int, 3)
 	p.IsTsumo = true
-	p.IsRiichi = !p.IsNaki() && (!r.wallKnown || p.LeftDrawTilesCount-r.drawDistance() >= 4)
+	p.IsRiichi = !p.IsNaki() && !r.lowScore && (!r.wallKnown || p.LeftDrawTilesCount-r.drawDistance() >= 4)
 	return &p
 }
 
@@ -335,7 +335,7 @@ func (r *round) candidates(d *danger, buf *[14]candidate) []candidate {
 	draws := r.remainingDraws()
 	twoDraws := total >= 2 && draws >= 2
 	if util.CountOfTiles34(p.HandTiles34)%3 == 1 {
-		options := []candidate{r.evaluate(h, -1, false)}
+		options := []candidate{r.evaluate(h, -1, false, d)}
 		if n := options[0].shanten; n > 0 && twoDraws && !p.IsRiichi && len(r.calls) == 0 {
 			r.lookahead(h, options, n, total)
 		}
@@ -346,7 +346,7 @@ func (r *round) candidates(d *danger, buf *[14]candidate) []candidate {
 		if t < 0 || p.HandTiles34[t] == 0 {
 			return nil
 		}
-		return []candidate{r.evaluate(h, t, red)}
+		return []candidate{r.evaluate(h, t, red, d)}
 	}
 	options := buf[:0]
 	closest, live := 99, 99
@@ -354,7 +354,7 @@ func (r *round) candidates(d *danger, buf *[14]candidate) []candidate {
 		if n == 0 || r.forbidden[t] {
 			continue
 		}
-		c := r.evaluate(h, t, r.onlyRed(t))
+		c := r.evaluate(h, t, r.onlyRed(t), d)
 		closest = min(closest, c.shanten)
 		if c.viable() {
 			live = min(live, c.shanten)

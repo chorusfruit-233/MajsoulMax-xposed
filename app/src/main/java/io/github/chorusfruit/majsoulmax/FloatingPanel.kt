@@ -90,6 +90,7 @@ internal class FloatingPanel(private val preview: Boolean = false, private val o
         private val close = label(22, pale)
         private val heading = label(21, mint, true)
         private val metric = label(12, mint, true)
+        private val reason = label(13, gold, true)
         private val counts = label(13, Color.WHITE, true)
         private val waits = label(13, Color.WHITE)
         private val other = label(12, pale)
@@ -144,7 +145,7 @@ internal class FloatingPanel(private val preview: Boolean = false, private val o
             metric.background = shape(Color.rgb(34, 79, 68), 8)
             lead.addView(metric, WRAP, WRAP)
             body.addView(lead, MATCH, WRAP)
-            for (line in listOf(counts, waits, other, note, defense, forecast)) {
+            for (line in listOf(reason, counts, waits, note, defense, other, forecast)) {
                 line.setPadding(0, dp(6), 0, 0)
                 body.addView(line, MATCH, WRAP)
             }
@@ -166,9 +167,10 @@ internal class FloatingPanel(private val preview: Boolean = false, private val o
             val small = compact
             val label = if (preview) "离线试算" else "麻将助手"
             val context = if (advice.context.isNotBlank()) "  ·  ${advice.context}" else ""
-            title.text = if (small) "●  ${advice.heading}" else "●  $label$context"
+            val summary = if (advice.decision.isBlank()) advice.heading else "${advice.decision} · ${advice.heading}"
+            title.text = if (small) "●  $summary" else "●  $label$context"
             title.setTextColor(if (small) mint else pale)
-            title.contentDescription = if (small) "展开面板，${advice.heading}" else "$label，拖动可移动，轻点收起"
+            title.contentDescription = if (small) "展开面板，$summary" else "$label，拖动可移动，轻点收起"
             minimize.visibility = if (small) GONE else VISIBLE
             close.visibility = minimize.visibility
             scroll.visibility = minimize.visibility
@@ -178,7 +180,8 @@ internal class FloatingPanel(private val preview: Boolean = false, private val o
             TileArt.leadingTile(title, if (small) advice.heading else "", dp(27))
             TileArt.leadingTile(heading, advice.heading, dp(42))
             heading.line(advice.heading)
-            metric.line(advice.metric)
+            metric.line(advice.decision.ifBlank { advice.metric })
+            reason.line(advice.reason)
             counts.line(if (advice.counts.isBlank()) "" else "进张   ${advice.counts}")
             waits.setLineSpacing(dp(2).toFloat(), 1f)
             waits.line(TileArt.inline(advice.waits, dp(if ("×" in advice.waits) 33 else 27)))
@@ -198,7 +201,11 @@ internal class FloatingPanel(private val preview: Boolean = false, private val o
             val i = insets()
             val w = MeasureSpec.getSize(widthMeasureSpec) - (i?.left ?: 0) - (i?.right ?: 0) - dp(16)
             val h = MeasureSpec.getSize(heightMeasureSpec) - (i?.top ?: 0) - (i?.bottom ?: 0) - dp(16)
-            val target = if (compact) dp(128) else dp(248)
+            val target = when {
+                !compact -> dp(248)
+                advice.decision.isNotBlank() -> dp(176)
+                else -> dp(128)
+            }
             super.onMeasure(
                 MeasureSpec.makeMeasureSpec(w.coerceIn(1, target), MeasureSpec.EXACTLY),
                 MeasureSpec.makeMeasureSpec(h.coerceIn(1, dp(260)), MeasureSpec.AT_MOST),

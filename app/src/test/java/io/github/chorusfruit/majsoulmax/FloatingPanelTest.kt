@@ -109,6 +109,8 @@ class FloatingPanelTest {
             assertNotNull(text("打 红中")!!.compoundDrawables[0])
             assertEquals(2, artworkCount(text("二万×3  五万×4")!!.text))
             assertNotNull(text("进张   2 种 · 7 枚"))
+            assertNotNull(text("建议立直"))
+            assertNotNull(text("暗听无役，立直后可荣和"))
             assertFalse(app.draft.settings.panelSwitch)
             assertFalse(app.draft.settings.helperSwitch)
             control("关闭面板").performClick()
@@ -118,6 +120,35 @@ class FloatingPanelTest {
         compose.runOnIdle {
             assertTrue(app.draft.settings.panelSwitch)
             assertFalse(app.draft.settings.helperSwitch)
+        }
+    }
+
+    @Test fun riichiDecisionFollowsTheDiscardInBothPanelSizes() {
+        assumeTrue(System.getProperty("os.name") == "Linux")
+        ready()
+        val dama = MahjongEngine.practice("1122334455667m7z")
+        assertEquals("建议暗听", dama.decision)
+        assertTrue(dama.reason.contains("满贯"))
+        val partial = MahjongEngine.practice("11233456789m333p")
+        val panel = FloatingPanel(preview = true)
+        compose.runOnIdle {
+            panel.show(dama)
+            panel.attach(compose.activity)
+            assertNotNull(text(dama.decision))
+            assertNotNull(text(dama.reason))
+            assertNotNull(text(dama.note))
+            control("收起面板").performClick()
+            assertNotNull(text("●  建议暗听 · 打 红中")!!.compoundDrawables[0])
+            panel.show(partial)
+            assertNull(text("●  建议暗听 · 打 红中"))
+            text("●  建议立直 · 打 一万")!!.performClick()
+            assertNotNull(text("建议立直"))
+            assertEquals(1, artworkCount(text("暗听可荣和  三万×2")!!.text))
+            assertNull(text(dama.reason))
+            panel.show(Advice("已立直"))
+            assertNull(text("建议立直"))
+            assertNull(text(partial.reason))
+            panel.detach()
         }
     }
 
@@ -248,6 +279,7 @@ class FloatingPanelTest {
         compose.runOnIdle {
             assertNotNull(text("打 红中")!!.compoundDrawables[0])
             assertEquals(2, artworkCount(text("二万×3  五万×4")!!.text))
+            assertNotNull(text("建议立直"))
             events.onActivityPaused(compose.activity)
             assertNull(text("打 红中"))
             events.onActivityResumed(compose.activity)

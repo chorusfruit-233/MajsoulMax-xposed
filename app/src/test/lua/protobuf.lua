@@ -199,6 +199,7 @@ roundtrip("ResAuthGame", function(m)
     for _, id in ipairs({900, 123, 222, 333}) do m.seat_list:append(id) end
 end)
 local function initial(m)
+    for _, score in ipairs({20000,999,25000,35000}) do m.scores:append(score) end
     for _, t in ipairs({"1m","2m","3m","4p","5p","6p","6s","7s","8s","5z","5z","3m","4m"}) do
         m.tiles:append(t)
     end
@@ -208,6 +209,7 @@ end
 roundtrip("ActionNewRound", initial)
 local start = localFeed[#localFeed]
 assert(start.name=="start" and start.self==1 and start.dealer==0 and start.players==4 and #start.tiles==13)
+assert(start.lowScore and not start.scores and not start.noRiichi)
 assert(start.doras[1]=="4s" and not start.md5 and not start.account_id)
 roundtrip("ActionDealTile", function(m) m.seat, m.tile=2, "7z" end)
 assert(not localFeed[#localFeed].tile)
@@ -223,8 +225,23 @@ end)
 local discard = localFeed[#localFeed]
 assert(discard.name=="discard" and discard.tile=="2m" and discard.self==1 and discard.ron and discard.riichi)
 assert(#discard.calls==1 and discard.calls[1]=="3m|4m")
-roundtrip("ActionDealTile", function(m) m.seat, m.tile, m.liqi.seat=1, "7z", 0 end)
+roundtrip("ActionDealTile", function(m)
+    m.seat, m.tile, m.liqi.seat=1, "7z", 0
+    m.operation.seat = 1
+    m.operation.operation_list:add().type = 1
+    local riichi = m.operation.operation_list:add()
+    riichi.type = 7
+    riichi.combination:append("7z")
+    riichi.combination:append("0m")
+end)
+local draw = localFeed[#localFeed]
+assert(draw.noRiichi==false and draw.riichiTiles[1]=="7z" and draw.riichiTiles[2]=="0m")
 assert(localFeed[#localFeed].tile=="7z" and localFeed[#localFeed].reach==0)
+roundtrip("ActionDealTile", function(m)
+    m.seat, m.tile, m.operation.seat = 1, "8s", 1
+    m.operation.operation_list:add().type = 1
+end)
+assert(localFeed[#localFeed].noRiichi and not localFeed[#localFeed].riichiTiles)
 roundtrip("ResSyncGame", function(m)
     local a = m.game_restore.actions:add()
     a.name, a.data = "ActionNewRound", "opaque"

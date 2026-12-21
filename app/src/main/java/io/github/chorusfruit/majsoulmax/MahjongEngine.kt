@@ -18,6 +18,8 @@ internal data class Advice(
     val heading: String,
     val context: String = "",
     val metric: String = "",
+    val decision: String = "",
+    val reason: String = "",
     val counts: String = "",
     val waits: String = "",
     val other: String = "",

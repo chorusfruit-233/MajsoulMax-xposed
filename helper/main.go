@@ -21,6 +21,8 @@ var serial int64
 type advice struct {
 	Heading  string `json:"heading"`
 	Metric   string `json:"metric,omitempty"`
+	Decision string `json:"decision,omitempty"`
+	Reason   string `json:"reason,omitempty"`
 	Context  string `json:"context,omitempty"`
 	Counts   string `json:"counts,omitempty"`
 	Waits    string `json:"waits,omitempty"`

@@ -20,6 +20,8 @@ type action struct {
 	Tiles, Doras, Forbidden, Calls    []string
 	Froms                             []int
 	Riichi, Furiten, Ron, Tsumo       bool
+	LowScore, NoRiichi                bool
+	RiichiTiles                       []string
 	Actions                           []action
 }
 
@@ -42,6 +44,9 @@ type round struct {
 	offeredBy           int
 	calls               []string
 	furiten, ron, tsumo bool
+	preview, lowScore   bool
+	noRiichi            bool
+	riichiTiles         []string
 	wallKnown           bool
 	status              advice
 }
@@ -138,6 +143,7 @@ func (r *round) start(a action) bool {
 		}
 	}
 	r.tsumo, r.furiten = a.Tsumo, a.Furiten
+	r.lowScore, r.noRiichi, r.riichiTiles = a.LowScore, a.NoRiichi, a.RiichiTiles
 	return r.doras(a.Doras)
 }
 
@@ -292,6 +298,7 @@ func (r *round) advance(a action) bool {
 		r.nextSeat = a.Seat
 	}
 	r.forbidden = [34]bool{}
+	r.noRiichi, r.riichiTiles = false, nil
 	r.furiten = a.Furiten
 	mine := a.Seat == r.me
 	switch a.Name {
@@ -304,6 +311,9 @@ func (r *round) advance(a action) bool {
 		}
 		if mine && !r.draw(a.Tile) {
 			return false
+		}
+		if mine {
+			r.noRiichi, r.riichiTiles = a.NoRiichi, a.RiichiTiles
 		}
 	case "discard":
 		t, red := tile(a.Tile)
