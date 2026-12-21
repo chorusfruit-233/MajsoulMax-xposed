@@ -66,6 +66,7 @@ return function(snapshot, emit, json, M, appearance, events, panelEvents)
     end
 
     local function selected(name, obj)
+        if name == "ReqSyncGame" and panel[name] then panel[name](obj) end
         if choices[name] then observe(name, obj) end
     end
 
@@ -101,7 +102,7 @@ return function(snapshot, emit, json, M, appearance, events, panelEvents)
         if type(member) ~= "table" or seen[member] then return end
         if rawget(member, "type") ~= class or type(rawget(member, "__call")) ~= "function" then return end
         local installed
-        if choices[name] then
+        if choices[name] or name == "ReqSyncGame" then
             installed = wrap(member, "SerializeToString", name, selected)
             installed = wrap(member, "SerializeToIOString", name, selected) or installed
         else

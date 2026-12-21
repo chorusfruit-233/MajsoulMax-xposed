@@ -42,20 +42,7 @@ func (r *round) restore(a action) round {
 		return base
 	}
 	if !hasSnapshot {
-		// A delta without a snapshot is safe only with a known, continuous
-		// sequence. An auth, reset, or dropped event invalidates that anchor.
-		if a.Snapshot != nil || len(rows) == 0 || r.p == nil || r.step == 0 {
-			return lost
-		}
-		base = *r
-		base.recovering = false
-		for _, v := range rows {
-			if v.Step <= 0 || v.Step > base.step+1 {
-				return lost
-			}
-			base.apply(v)
-		}
-		return base
+		return lost
 	}
 	// Some replays include the history up to the snapshot. The wall shrinks
 	// on every draw. Never draw those tiles again or repeat their discards.

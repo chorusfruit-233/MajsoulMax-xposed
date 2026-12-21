@@ -13,6 +13,7 @@ import (
 type action struct {
 	Name                              string
 	Step                              int
+	Since                             *int // first action requested by the game during a resync
 	Hand                              string
 	Players, Dealer, Wind, Seat, Mode int
 	Left                              *int // zero is the last draw, nil means the count was omitted
@@ -21,7 +22,7 @@ type action struct {
 	Tiles, Doras, Forbidden, Calls    []string
 	Froms                             []int
 	Riichi, Furiten, Ron, Tsumo       bool
-	LowScore, NoRiichi                bool
+	LowScore, NoRiichi, CanNorth      bool
 	RiichiTiles                       []string
 	Actions                           []action
 	Snapshot                          *tableSnapshot
@@ -35,7 +36,7 @@ type opponent struct {
 
 type round struct {
 	firstDeadline       time.Time // only set on a live analysis snapshot
-	recovering          bool
+	recovery            *recovery
 	step                int
 	last                actionKey
 	p                   *model.PlayerInfo
@@ -50,7 +51,7 @@ type round struct {
 	calls               []string
 	furiten, ron, tsumo bool
 	preview, lowScore   bool
-	noRiichi            bool
+	noRiichi, canNorth  bool
 	riichiTiles         []string
 	wallKnown           bool
 	status              advice
@@ -68,23 +69,38 @@ func (r *round) receive(a action) advice {
 func (r *round) update(a action) {
 	switch a.Name {
 	case "restore":
-		*r = r.restore(a)
+		if a.Snapshot == nil && len(a.Actions) > 0 && a.Actions[0].Name != "start" {
+			r.catchUp(a)
+		} else {
+			*r = r.restore(a)
+			if r.p != nil && r.step == 0 && a.Step > 0 {
+				r.step = a.Step - 1
+			}
+		}
 	case "recovering":
-		// Hide advice until the client finishes decoding a delta. Keep the
-		// last numbered hand only as an anchor for a verified continuation.
-		r.recovering = true
+		r.pause()
+		if r.recovery != nil {
+			r.recovery.cursor(a)
+		}
+	case "resume":
+		if r.recovery != nil {
+			r.catchUp(a)
+		}
 	default:
-		if r.recovering {
-			*r = round{status: outOfSync}
+		switch a.Name {
+		case "draw", "discard", "meld", "north", "kan", "reach":
+			// A live packet can overtake the resync response. Never
+			// invalidate the last good hand by applying it across a gap.
+			if r.recovery != nil || r.step > 0 && a.Step > r.step+1 {
+				r.catchUp(action{Actions: []action{a}})
+				return
+			}
 		}
 		r.apply(a)
 	}
 }
 
 func (r *round) current(plan *search) advice {
-	if r.recovering {
-		return outOfSync
-	}
 	if r.p == nil {
 		if r.status.Heading == "" {
 			return waiting
@@ -174,6 +190,7 @@ func (r *round) start(a action) bool {
 		}
 	}
 	r.tsumo, r.furiten = a.Tsumo, a.Furiten
+	r.canNorth = a.CanNorth && len(a.Tiles) == 14
 	r.lowScore, r.noRiichi, r.riichiTiles = a.LowScore, a.NoRiichi, a.RiichiTiles
 	return r.doras(a.Doras)
 }
@@ -329,7 +346,7 @@ func (r *round) advance(a action) bool {
 		r.nextSeat = a.Seat
 	}
 	r.forbidden = [34]bool{}
-	r.noRiichi, r.riichiTiles = false, nil
+	r.noRiichi, r.riichiTiles, r.canNorth = false, nil, false
 	r.furiten = a.Furiten
 	mine := a.Seat == r.me
 	switch a.Name {
@@ -344,6 +361,7 @@ func (r *round) advance(a action) bool {
 			return false
 		}
 		if mine {
+			r.canNorth = a.CanNorth
 			r.noRiichi, r.riichiTiles = a.NoRiichi, a.RiichiTiles
 		}
 	case "discard":

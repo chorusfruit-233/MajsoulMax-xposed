@@ -222,6 +222,12 @@ func (r *round) analyzeWith(plan *search) advice {
 	if len(options) == 0 {
 		return outOfSync
 	}
+	if r.suggestNorth(options, d) {
+		a.Heading = "建议拔北"
+		a.Note = "拔北增加宝牌，补摸后再选切牌"
+		a.Defense = d.describe(r)
+		return a
+	}
 	a = r.describe(a, d, options)
 	if plan != nil {
 		plan.prepare(r, d, options)
@@ -230,6 +236,35 @@ func (r *round) analyzeWith(plan *search) advice {
 		}
 	}
 	return a
+}
+
+// A nuki leaves the same concealed shape as removing North, followed by a
+// replacement draw. Only act on a live offer, never on a guessed operation.
+func (r *round) suggestNorth(options []candidate, d danger) bool {
+	const north = 30
+	if r.players != 3 || !r.canNorth || r.p.HandTiles34[north] == 0 || r.p.LeftDrawTilesCount == 0 {
+		return false
+	}
+	best := options[0]
+	for _, c := range options {
+		if c.discard != north {
+			continue
+		}
+		// Riichi permits extracting only the just-drawn North. Avoid
+		// breaking tenpai, a pair needed for the shape or a kokushi hand.
+		if r.p.IsRiichi {
+			return r.drawn == "4z"
+		}
+		if best.discard == north {
+			return true
+		}
+		if d.fold || best.orphans || c.shanten > best.shanten || !c.viable() ||
+			best.shanten == 0 && (c.count < best.count || c.furiten && !best.furiten) {
+			return false
+		}
+		return r.p.HandTiles34[north] == 1 || c.count >= best.count
+	}
+	return false
 }
 
 func (r *round) describe(a advice, d danger, options []candidate) advice {
@@ -259,7 +294,7 @@ func (r *round) describe(a advice, d danger, options []candidate) advice {
 		if len(alternatives) == 2 {
 			break
 		}
-		if c.shanten != best.shanten || !c.viable() || c.furiten || (d.fold && !d.safe[c.discard]) {
+		if c.shanten != best.shanten || !c.viable() || c.furiten || (d.fold && !d.safe[c.discard]) || best.path != "" && c.path == "" {
 			continue
 		}
 		alternatives = append(alternatives, fmt.Sprintf("%s %d枚", tileName(c.discard, c.red), c.count))

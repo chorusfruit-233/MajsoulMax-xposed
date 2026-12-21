@@ -31,7 +31,7 @@ internal object TileArt {
     private val names = Regex(byName.keys.joinToString("|"))
 
     fun leadingTile(label: TextView, value: String, height: Int) {
-        val code = byName[value.substringAfter(' ')]
+        val code = if (value == "建议拔北") "4z" else byName[value.substringAfter(' ')]
         val icon = code?.let { tiles[it] }?.let { bitmap ->
             BitmapDrawable(label.resources, bitmap).apply {
                 setBounds(0, 0, height * bitmap.width / bitmap.height, height)

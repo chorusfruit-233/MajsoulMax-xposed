@@ -246,7 +246,7 @@ roundtrip("ResSyncGame", function(m)
     local a = m.game_restore.actions:add()
     a.name, a.data = "ActionNewRound", "opaque"
 end)
-assert(localFeed[#localFeed].name=="sync")
+assert(localFeed[#localFeed].name=="recovering")
 roundtrip("ActionNewRound", initial)
 assert(localFeed[#localFeed].name=="restore" and localFeed[#localFeed].actions[1].tiles[1]=="1m")
 local previous = #localFeed
@@ -288,6 +288,41 @@ roundtrip("ActionPrototype", function(m) m.step,m.name,m.data=121,"ActionDealTil
 roundtrip("ActionDealTile", function(m) m.seat,m.tile,m.left_tile_count=1,"7p",9 end)
 local turn = localFeed[#localFeed]
 assert(turn.name=="draw" and turn.step==121 and turn.left==9 and not turn.data)
+-- A transient disconnect re-authenticates the same table, then the
+-- client asks for actions from the first missing step.
+roundtrip("ResAuthGame", function(m)
+    for _,id in ipairs({900,123,222,333}) do m.seat_list:append(id) end
+    m.is_game_start=true
+end)
+assert(localFeed[#localFeed].name=="recovering")
+local request = roundtrip("ReqSyncGame", function(m)
+    m.round_id, m.step="private-round",122
+end)
+assert(request.step==122 and request.round_id=="private-round")
+roundtrip("ResSyncGame", function(m)
+    m.step=123
+    local item=m.game_restore.actions:add()
+    item.name,item.data="ActionDiscardTile","opaque"
+end)
+roundtrip("ActionDiscardTile",function(m) m.seat,m.tile=1,"7m" end)
+local delta=localFeed[#localFeed]
+assert(delta.name=="restore" and delta.since==122 and delta.step==123 and delta.actions[1].step==122)
+assert(not json.encode(delta):find("private") and not json.encode(delta):find("opaque"))
+roundtrip("ResAuthGame", function(m)
+    for _,id in ipairs({900,123,222}) do m.seat_list:append(id) end
+end)
+roundtrip("ActionDealTile", function(m)
+    m.seat,m.tile,m.operation.seat=1,"4z",1
+    m.operation.operation_list:add().type=11
+end)
+assert(localFeed[#localFeed].canNorth and localFeed[#localFeed].tile=="4z")
+roundtrip("ActionBaBei",function(m) m.seat=1 end)
+assert(localFeed[#localFeed].name=="north" and not localFeed[#localFeed].canNorth)
+roundtrip("ActionDealTile",function(m)
+    m.seat,m.tile,m.operation.seat=1,"4z",1
+    m.operation.operation_list:add().type=10
+end)
+assert(not localFeed[#localFeed].canNorth)
 -- The same typed classes must pick up new settings, including when other
 -- features are disabled. Check for duplicate delivery after repeated edits.
 local priorHTTP, priorPanel, priorChoices = #received, #localFeed, #choices

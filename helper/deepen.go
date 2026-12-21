@@ -77,7 +77,7 @@ candidateLoop:
 		if s.n == maxChoices {
 			break
 		}
-		if c.shanten != best.shanten || !c.viable() {
+		if c.shanten != best.shanten || !c.viable() || best.path != "" && c.path == "" {
 			continue
 		}
 		// Never replace a common safe discard with an exposed tile.

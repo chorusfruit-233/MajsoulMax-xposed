@@ -290,6 +290,39 @@ class FloatingPanelTest {
         compose.runOnIdle { assistant.stop() }
     }
 
+    @Test fun sanmaNorthAndLateReplacementAfterReconnect() {
+        assumeTrue(System.getProperty("os.name") == "Linux")
+        ready()
+        val assistant = TableAssistant()
+        fun send(event: String) = assistant.enqueue(event.toByteArray())
+        compose.runOnIdle {
+            assistant.attach(compose.activity)
+            send("""{"name":"start","players":3,"self":0,"dealer":0,"left":54,
+                "tiles":["1p","2p","3p","4p","5p","6p","3s","4s","6s","7s","8s","5z","5z","4z"],
+                "canNorth":true}""")
+        }
+        waitFor { text("建议拔北") != null }
+        compose.runOnIdle {
+            assertNotNull(text("建议拔北")!!.compoundDrawables[0])
+            assertNull(text("打 北风"))
+            send("""{"name":"recovering"}""")
+            send("""{"name":"recovering","since":21,"step":23}""")
+            send("""{"name":"draw","step":22,"seat":0,"tile":"7z","left":53}""")
+        }
+        waitFor { text("●  等待重新同步") != null }
+        compose.runOnIdle {
+            send("""{"name":"restore","since":21,"step":23,"actions":[{"name":"north","step":21,"seat":0}]}""")
+        }
+        waitFor { text("打 红中") != null }
+        compose.runOnIdle {
+            assertNull(text("建议拔北"))
+            assertNull(text("●  等待重新同步"))
+            send("""{"name":"end"}""")
+        }
+        waitFor { text("●  本局结束") != null }
+        compose.runOnIdle { assistant.stop() }
+    }
+
     @Test fun livePreferencesEnablePreserveAndStopAnAlreadyRunningPanel() {
         assumeTrue(System.getProperty("os.name") == "Linux")
         val app = ready()

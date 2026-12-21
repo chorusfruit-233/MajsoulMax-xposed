@@ -12,6 +12,8 @@ import (
 )
 
 type candidate struct {
+	path                                    string
+	openWeight                              float64
 	choice                                  declaration
 	discard, shanten, count, dora           int
 	red, furiten, noYaku, partWait, orphans bool
@@ -367,7 +369,17 @@ func (r *round) candidates(d *danger, buf *[14]candidate) []candidate {
 	if live != 99 && !(closest == 0 && draws == 0) {
 		target = live
 	}
-	if target > 0 && twoDraws {
+	// Use the same yaku check for a proposed call and the real turn
+	// immediately after it. Never let a generic speed estimate overrule it.
+	callTurn := len(r.calls) > 0 || r.last.name == "meld"
+	if p.IsNaki() && callTurn {
+		for i := range options {
+			if options[i].shanten == target {
+				options[i].path = r.openPath(&options[i])
+			}
+		}
+	}
+	if target > 0 && twoDraws && len(r.calls) == 0 {
 		r.lookahead(h, options, target, total)
 	}
 	for i := range options {
@@ -383,6 +395,9 @@ func (r *round) candidates(d *danger, buf *[14]candidate) []candidate {
 				bonus = 0.03
 			}
 			c.score *= 1 + bonus*float64(min(c.dora, 5))
+			if c.openWeight > 0 {
+				c.score *= c.openWeight
+			}
 		}
 		c.score = d.adjust(*c)
 	}
@@ -401,6 +416,9 @@ func (r *round) candidates(d *danger, buf *[14]candidate) []candidate {
 		}
 		if a.furiten != b.furiten {
 			return firstIf(!a.furiten)
+		}
+		if (a.path != "") != (b.path != "") {
+			return firstIf(a.path != "")
 		}
 		if a.score != b.score {
 			return cmp.Compare(b.score, a.score)
