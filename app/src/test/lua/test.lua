@@ -347,12 +347,13 @@ test("live settings reuse wrappers, preserve seat and switch off stale routes", 
     select({title=123})
     draw({seat=1,tile="7z"})
     login(before)
-    assert(#data[1]==1 and #data[2]==13 and #data[5]==15)
+    -- A refresh of the same login leaves the in-progress hand alone.
+    assert(#data[1]==1 and #data[2]==13 and #data[5]==14)
     assert(getmetatable(pb.ResLogin).ParseFromString==login and getmetatable(pb.ReqUseTitle).SerializeToString==select)
     enable("back")
     profile("back")
     login(before)
-    assert(#data[1]==2 and #data[5]==16 and #data[4]==1)
+    assert(#data[1]==2 and #data[5]==14 and #data[4]==1)
     package.loaded.lq_live_pb=nil
 end)
 
@@ -383,6 +384,57 @@ test("panel restore waits for typed callbacks and supersedes incomplete batches"
     assert(json.decode(data[5][4]).name=="start")
     routes.ResSyncGame({is_end=true})
     assert(json.decode(data[5][5]).name=="end")
+end)
+
+test("snapshot survives opaque reconnect and superseded batches", function()
+    local data,emit = sink()
+    local routes = panel(M,emit,json)
+    routes.ResLogin({account_id=1234})
+    routes.ResAuthGame({seat_list={1234,2,3,4}})
+    routes.ResLogin({account_id=1234})
+    routes.ResSyncGame({})
+    routes.ResSyncGame({game_restore={actions={}}})
+    assert(#data[5]==2)
+    local s = {players={{score=5500},{},{},{}},hands={"1s"},left_tile_count=10}
+    routes.ResEnterGame({game_restore={snapshot=s,actions={
+        {name=".lq.ActionDealTile",step=88,data="do-not-forward"}}}})
+    local now = json.decode(data[5][3])
+    assert(now.name=="restore" and now.snapshot.tiles[1]=="1s" and now.snapshot.self==0)
+    routes.ActionDealTile({seat=0,tile="5m",left_tile_count=9})
+    local batch = json.decode(data[5][4])
+    assert(batch.name=="restore" and batch.actions[1].step==88 and batch.snapshot.left==10)
+    routes.ResSyncGame({game_restore={actions={{name="ActionDealTile",step=88,data="late"}}}})
+    routes.ActionPrototype({name="ActionDealTile",step=90})
+    routes.ActionDealTile({seat=1,tile="secret"})
+    local next = json.decode(data[5][6])
+    assert(next.name=="draw" and next.step==90 and not next.tile)
+    routes.ResLogin({account_id=2})
+    assert(json.decode(data[5][7]).name=="reset")
+    local str = table.concat(data[5])
+    assert(not str:find("1234") and not str:find("do%-not") and not str:find("5500"))
+end)
+
+test("a parse using merge emits one action and keeps host returns and errors", function()
+    local s, data, emit = fixture(), sink()
+    s.config.settings={panelSwitch=true}
+    local cls = {}
+    local member = {type=cls,__call=function() end}
+    member.MergeFromString = function(obj,value)
+        if value=="bad" then error("host") end
+        obj.tile=value
+        return 7,nil,9
+    end
+    member.ParseFromString = function(obj,value) return member.MergeFromString(obj,value) end
+    package.loaded.test_panel_pb={ActionDealTile=setmetatable(cls,member)}
+    local tick = adapter(s,emit,json,M,appearance,events,panel)
+    tick()
+    local obj={seat=0}
+    local a,b,c=member.ParseFromString(obj,"3p")
+    assert(a==7 and b==nil and c==9 and #data[5]==1)
+    assert(not pcall(member.ParseFromString,obj,"bad"))
+    member.MergeFromString(obj,"5p")
+    assert(#data[5]==2 and json.decode(data[5][2]).tile=="5p")
+    package.loaded.test_panel_pb=nil
 end)
 
 print("1.."..n)

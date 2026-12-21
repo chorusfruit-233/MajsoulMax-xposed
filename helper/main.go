@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/json"
+	"slices"
 	"sync"
 	"time"
 
@@ -44,19 +45,22 @@ func consume(raw []byte, applyOnly bool) (out []byte) {
 	defer mu.Unlock()
 	pending.reset()
 	var event action
+	applied := false
 	defer func() {
 		if recover() != nil {
 			pending.reset()
 			if event.Name == "practice" {
 				out = marshal(advice{Heading: "手牌格式有误", Invalid: true})
+			} else if applied {
+				out = marshal(advice{Heading: "本巡分析暂停", Note: "收到下一次牌局动作后继续分析。", Idle: true})
 			} else {
-				live = round{}
+				live = round{status: outOfSync}
 				out = marshal(outOfSync)
 			}
 		}
 	}()
 	if len(raw) > 256*1024 || json.Unmarshal(raw, &event) != nil {
-		live = round{}
+		live = round{status: outOfSync}
 		return marshal(outOfSync)
 	}
 	var a advice
@@ -69,7 +73,8 @@ func consume(raw []byte, applyOnly bool) (out []byte) {
 			return nil
 		}
 		// Start the response clock before processing the event, including restores.
-		snapshot := live
+		applied = true
+		snapshot := live.analysisCopy()
 		snapshot.firstDeadline = deadline
 		a = snapshot.current(&pending)
 	}
@@ -80,6 +85,20 @@ func consume(raw []byte, applyOnly bool) (out []byte) {
 		pending.context = a.Context
 	}
 	return marshal(a)
+}
+
+// Scoring tries candidate draws and discards in place. Even an interrupted
+// calculation must leave the input hand intact for the next live update.
+func (r round) analysisCopy() round {
+	if r.p != nil {
+		p := *r.p
+		p.HandTiles34 = slices.Clone(p.HandTiles34)
+		p.LeftTiles34 = slices.Clone(p.LeftTiles34)
+		p.NumRedFives = slices.Clone(p.NumRedFives)
+		p.DiscardTiles = slices.Clone(p.DiscardTiles)
+		r.p = &p
+	}
+	return r
 }
 
 func marshal(a advice) []byte {

@@ -260,6 +260,36 @@ class FloatingPanelTest {
         }
     }
 
+    @Test fun reconnectRestoresEastThreeWithPonAndContinuesOnTheNextDraw() {
+        assumeTrue(System.getProperty("os.name") == "Linux")
+        ready()
+        val assistant = TableAssistant()
+        val restore = """{"name":"restore","snapshot":{"self":0,"dealer":2,"seat":3,"left":10,
+            "tiles":["1m","2m","3m","3m","4m","7m","6p","8p","5s","5s"],"doras":["8p"],
+            "table":[{"river":["1z","6z","6z","2z"],"melds":[{"mode":1,
+                "tiles":["3s","3s","3s"],"froms":[0,2,0]}]},
+                {"river":["4s","4z","5z"],"riichi":true},{"river":["1p","2p"]},{"river":["9s"]}]}}"""
+        compose.runOnIdle {
+            assistant.attach(compose.activity)
+            assistant.enqueue("""{"name":"sync"}""".toByteArray())
+        }
+        waitFor { text("●  等待重新同步") != null }
+        compose.runOnIdle { assistant.enqueue(restore.toByteArray()) }
+        waitFor { text("●  麻将助手  ·  东三局") != null && text("1 向听") != null }
+        compose.runOnIdle {
+            assertNull(text("●  等待重新同步"))
+            val draw = """{"name":"draw","step":121,"seat":0,"tile":"7p","left":9}""".toByteArray()
+            repeat(150) { assistant.enqueue(draw) }
+        }
+        waitFor { text("打 一万") != null }
+        compose.runOnIdle {
+            assertNull(text("建议立直"))
+            assistant.enqueue("""{"name":"discard","step":122,"seat":0,"tile":"1m"}""".toByteArray())
+        }
+        waitFor { text("打 一万") == null && text("●  麻将助手  ·  东三局") != null }
+        compose.runOnIdle { assistant.stop() }
+    }
+
     @Test fun livePreferencesEnablePreserveAndStopAnAlreadyRunningPanel() {
         assumeTrue(System.getProperty("os.name") == "Linux")
         val app = ready()

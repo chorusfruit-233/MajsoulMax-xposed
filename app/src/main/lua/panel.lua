@@ -2,7 +2,7 @@
 -- or pass account identifiers, player profiles or network messages to Go.
 return function(M, emit, json)
     local handlers = {}
-    local account, me, players, pending
+    local account, me, players, pending, header
     local names = {
         ActionNewRound="start", ActionDealTile="draw", ActionDiscardTile="discard",
         ActionChiPengGang="meld", ActionAnGangAddGang="kan", ActionBaBei="north",
@@ -16,18 +16,21 @@ return function(M, emit, json)
         emit(5, data)
     end
     function handlers.ResLogin(msg)
-        account, me, players, pending = msg.account_id, nil, nil, nil
+        -- Refreshing the lobby identity during a match does not start a
+        -- different game. Keep the authenticated seat until it changes.
+        if me and account and account == msg.account_id then return end
+        account, me, players, pending, header = msg.account_id, nil, nil, nil, nil
         send({name="reset"})
     end
     function handlers.ResAuthGame(msg)
-        me, players, pending = nil, #(msg.seat_list or {}), nil
+        me, players, pending, header = nil, #(msg.seat_list or {}), nil, nil
         for i, id in ipairs(msg.seat_list or {}) do
             if account and account > 0 and id == account then me = i - 1 end
         end
-        send({name="reset"})
+        send({name=msg.is_game_start and "sync" or "reset"})
     end
     function handlers.NotifyGameEndResult()
-        pending = nil
+        pending, header = nil, nil
         send({name="end"})
     end
     handlers.NotifyGameTerminate = handlers.NotifyGameEndResult
@@ -93,40 +96,93 @@ return function(M, emit, json)
         return row
     end
 
-    -- A reconnect may mix decoded tables with actions still awaiting host
-    -- decoding. Publish one complete snapshot and never replay stale advice.
+    local function snapshot(s)
+        if not s or #(s.hands or {}) == 0 then return end
+        local row = {
+            self=me, dealer=s.ju or 0, wind=s.chang or 0, seat=s.index_player or 0,
+            tiles=M.list(s.hands), doras=M.list(s.doras), left=M.optional(s, "left_tile_count"),
+            furiten=M.optional(s, "zhenting"), table={}
+        }
+        for i, p in ipairs(s.players or {}) do
+            local pos = M.optional(p, "liqiposition")
+            local seat = {river=M.list(p.qipais), melds={}, count=p.tilenum,
+                          riichi=pos and pos >= 0 or false}
+            for j, m in ipairs(p.mings or {}) do
+                seat.melds[j] = {mode=m.type or 0, tiles=M.list(m.tile), froms=M.list(m.from)}
+            end
+            row.table[i] = seat
+            local score = M.optional(p, "score")
+            if i-1 == me and score then row.lowScore = score < 1000 end
+        end
+        return row
+    end
+
+    local function actionKind(name)
+        return names[(name or ""):match("([%w_]+)$")]
+    end
+    -- Associate the sequence number with the next typed callback. Never
+    -- copy ActionPrototype.data or decode a network payload here.
+    function handlers.ActionPrototype(msg)
+        header = {kind=actionKind(msg.name), step=M.optional(msg, "step")}
+    end
+
+    -- A reconnect can mix decoded tables with actions awaiting host decoding.
     local function advance()
         while pending.rows[pending.cursor] do pending.cursor = pending.cursor + 1 end
         if pending.cursor > #pending.kinds then
-            local rows = pending.rows
+            local batch = pending
             pending = nil
-            if #rows > 0 then send({name="restore", actions=rows}) end
+            if #batch.rows > 0 or batch.snapshot then
+                send({name="restore", actions=batch.rows, snapshot=batch.snapshot})
+            end
         end
     end
     function handlers.ResSyncGame(msg)
-        pending = nil
         if msg.is_end then handlers.NotifyGameEndResult(); return end
-        send({name="sync"})
         local restore = M.optional(msg, "game_restore")
-        if not restore or not restore.actions or #restore.actions > 1024 then return end
-        local batch = {rows={}, kinds={}, cursor=1}
-        for _, item in ipairs(restore.actions) do
-            local kind = names[item.name]
+        if not restore then return end
+        local batch = {rows={}, kinds={}, steps={}, cursor=1, snapshot=snapshot(M.optional(restore, "snapshot"))}
+        if #(restore.actions or {}) > 1024 then
+            pending, header = nil, nil
+            send({name=batch.snapshot and "restore" or "sync", snapshot=batch.snapshot})
+            return
+        end
+        for _, item in ipairs(restore.actions or {}) do
+            local kind = actionKind(item.name)
             if kind then
                 local i = #batch.kinds + 1
-                batch.kinds[i] = kind
-                if type(item.data) == "table" then batch.rows[i] = project(kind, item.data) end
+                batch.kinds[i], batch.steps[i] = kind, M.optional(item, "step")
+                if type(item.data) == "table" then
+                    batch.rows[i] = project(kind, item.data)
+                    batch.rows[i].step = batch.steps[i]
+                end
             end
         end
-        pending = batch
+        -- A successful empty acknowledgement carries no change to the hand.
+        if #batch.kinds == 0 and not batch.snapshot then return end
+        pending, header = batch, nil
         advance()
+        if pending then
+            if pending.snapshot then
+                send({name="restore", snapshot=pending.snapshot})
+            elseif pending.kinds[1] == "start" then
+                send({name="sync"})
+            else
+                send({name="recovering"})
+            end
+        end
     end
+    handlers.ResEnterGame = handlers.ResSyncGame
     for name, key in pairs(names) do
         local kind = key
         handlers[name] = function(msg)
             local row = project(kind, msg)
+            if header and header.kind == kind then row.step = header.step end
+            header = nil
             if pending then
-                if pending.kinds[pending.cursor] == kind then
+                local expected = pending.steps[pending.cursor]
+                if pending.kinds[pending.cursor] == kind and (not row.step or not expected or row.step == expected) then
+                    row.step = expected or row.step
                     pending.rows[pending.cursor] = row
                     advance()
                     return
@@ -137,5 +193,5 @@ return function(M, emit, json)
         end
     end
     -- Keep the local seat across toggles, but never finish a stale restore.
-    return handlers, function() pending = nil end
+    return handlers, function() pending, header = nil, nil end
 end

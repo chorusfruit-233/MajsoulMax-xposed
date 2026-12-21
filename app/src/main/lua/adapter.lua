@@ -69,6 +69,9 @@ return function(snapshot, emit, json, M, appearance, events, panelEvents)
         if choices[name] then observe(name, obj) end
     end
 
+    -- Some protobuf implementations delegate ParseFromString to the public
+    -- MergeFromString method on the same object. Dispatch the outer call once.
+    local parsing = setmetatable({}, {__mode="k"})
     local function wrap(member, key, name, callback)
         local original = rawget(member, key)
         if type(original) ~= "function" then return false end
@@ -76,7 +79,17 @@ return function(snapshot, emit, json, M, appearance, events, panelEvents)
             if not pcall(callback, name, obj) then warning() end
             return ...
         end
+        local function parsed(obj, ok, ...)
+            parsing[obj] = nil
+            if not ok then error((...), 0) end
+            return after(obj, ...)
+        end
         member[key] = function(obj, ...)
+            if key == "ParseFromString" then
+                parsing[obj] = true
+                return parsed(obj, pcall(original, obj, ...))
+            end
+            if key == "MergeFromString" and parsing[obj] then return original(obj, ...) end
             return after(obj, original(obj, ...))
         end
         return true

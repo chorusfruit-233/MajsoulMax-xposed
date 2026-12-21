@@ -249,6 +249,45 @@ end)
 assert(localFeed[#localFeed].name=="sync")
 roundtrip("ActionNewRound", initial)
 assert(localFeed[#localFeed].name=="restore" and localFeed[#localFeed].actions[1].tiles[1]=="1m")
+local previous = #localFeed
+roundtrip("ResEnterGame", function(m)
+    local s = m.game_restore.snapshot
+    s.ju, s.index_player, s.left_tile_count, s.zhenting = 2, 0, 10, true
+    for _, tile in ipairs({"1m","2m","3m","3m","4m","7m","6p","8p","5s","5s"}) do
+        s.hands:append(tile)
+    end
+    s.doras:append("8p")
+    for i=1,4 do
+        local p = s.players:add()
+        p.score, p.tilenum = 24300, 13
+        p.qipais:append("1z")
+        if i==2 then
+            p.score, p.tilenum = 900, 10
+            local pon = p.mings:add()
+            pon.type = 1
+            for _, from in ipairs({1,0,1}) do
+                pon.tile:append("3s")
+                pon.from:append(from)
+            end
+        elseif i==3 then
+            p.liqiposition = 0
+        end
+    end
+end)
+local reenter = localFeed[#localFeed]
+assert(#localFeed==previous+1 and reenter.name=="restore")
+local s = reenter.snapshot
+assert(s.self==1 and s.dealer==2 and s.left==10 and s.furiten and s.lowScore)
+assert(#s.tiles==10 and s.doras[1]=="8p" and #s.table==4)
+local pon = s.table[2].melds[1]
+assert(pon.tiles[2]=="3s" and pon.froms[2]==0 and s.table[2].river[1]=="1z")
+assert(s.table[3].riichi and not s.table[2].riichi and not json.encode(s):find("24300"))
+roundtrip("ResSyncGame", function(m) m.step=120 end)
+assert(#localFeed==previous+1)
+roundtrip("ActionPrototype", function(m) m.step,m.name,m.data=121,"ActionDealTile","private" end)
+roundtrip("ActionDealTile", function(m) m.seat,m.tile,m.left_tile_count=1,"7p",9 end)
+local turn = localFeed[#localFeed]
+assert(turn.name=="draw" and turn.step==121 and turn.left==9 and not turn.data)
 -- The same typed classes must pick up new settings, including when other
 -- features are disabled. Check for duplicate delivery after repeated edits.
 local priorHTTP, priorPanel, priorChoices = #received, #localFeed, #choices

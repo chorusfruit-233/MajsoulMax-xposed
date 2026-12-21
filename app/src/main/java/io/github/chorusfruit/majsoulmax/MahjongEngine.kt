@@ -119,7 +119,9 @@ internal class TableAssistant(modulePath: String? = null) {
     private val generation = AtomicLong()
     private val lifecycle = AtomicLong()
     @Volatile private var visible = false
-    private val worker = ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS, ArrayBlockingQueue(64)).apply {
+    // A late reconnect can deliver over 140 draws and discards in a burst.
+    // Keep the same bounded action capacity as the private restore feed.
+    private val worker = ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS, ArrayBlockingQueue(1024)).apply {
         allowCoreThreadTimeOut(true)
     }
     val panel = FloatingPanel { stop() }

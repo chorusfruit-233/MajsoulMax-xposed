@@ -12,6 +12,7 @@ import (
 // to the table, never account numbers.
 type action struct {
 	Name                              string
+	Step                              int
 	Hand                              string
 	Players, Dealer, Wind, Seat, Mode int
 	Left                              *int // zero is the last draw, nil means the count was omitted
@@ -23,6 +24,7 @@ type action struct {
 	LowScore, NoRiichi                bool
 	RiichiTiles                       []string
 	Actions                           []action
+	Snapshot                          *tableSnapshot
 }
 
 type opponent struct {
@@ -33,6 +35,9 @@ type opponent struct {
 
 type round struct {
 	firstDeadline       time.Time // only set on a live analysis snapshot
+	recovering          bool
+	step                int
+	last                actionKey
 	p                   *model.PlayerInfo
 	me, players, dealer int
 	nextSeat            int // seat drawing the next tile, including a replacement draw
@@ -61,21 +66,25 @@ func (r *round) receive(a action) advice {
 
 // Consume every event, even if newer events make its advice obsolete.
 func (r *round) update(a action) {
-	if a.Name == "restore" {
-		*r = round{}
-		if len(a.Actions) == 0 || len(a.Actions) > 1024 || a.Actions[0].Name != "start" {
-			r.status = outOfSync
-		} else {
-			for _, v := range a.Actions {
-				r.apply(v)
-			}
+	switch a.Name {
+	case "restore":
+		*r = r.restore(a)
+	case "recovering":
+		// Hide advice until the client finishes decoding a delta. Keep the
+		// last numbered hand only as an anchor for a verified continuation.
+		r.recovering = true
+	default:
+		if r.recovering {
+			*r = round{status: outOfSync}
 		}
-	} else {
 		r.apply(a)
 	}
 }
 
 func (r *round) current(plan *search) advice {
+	if r.recovering {
+		return outOfSync
+	}
 	if r.p == nil {
 		if r.status.Heading == "" {
 			return waiting
@@ -100,7 +109,7 @@ func (r *round) apply(a action) {
 		*r = round{status: advice{Heading: "特殊玩法", Note: "仅分析标准日麻对局。", Idle: true}}
 		return
 	case "start":
-		*r = round{}
+		*r = round{step: a.Step}
 		if !r.start(a) {
 			*r = round{status: outOfSync}
 		}
@@ -109,14 +118,32 @@ func (r *round) apply(a action) {
 	if r.p == nil {
 		return
 	}
+	if a.Step > 0 && a.Step <= r.step {
+		return
+	}
+	key := actionKey{a.Name, a.Seat, a.Tile}
+	// Some clients report both the outer parse and the inner merge. With
+	// no sequence number, only collapse an unambiguous adjacent duplicate.
+	if a.Step == 0 && key == r.last && (a.Name == "discard" || a.Name == "meld" ||
+		a.Name == "draw" && a.Left != nil && *a.Left == r.p.LeftDrawTilesCount) {
+		return
+	}
 	if !r.advance(a) {
 		*r = round{status: outOfSync}
+		return
 	}
+	r.last, r.step = key, a.Step
 }
 
-func (r *round) start(a action) bool {
+type actionKey struct {
+	name string
+	seat int
+	tile string
+}
+
+func (r *round) initTable(a action) bool {
 	if (a.Players != 3 && a.Players != 4) || a.Dealer < 0 || a.Dealer >= a.Players ||
-		a.Wind < 0 || a.Wind > 3 || (len(a.Tiles) != 13 && len(a.Tiles) != 14) {
+		a.Wind < 0 || a.Wind > 3 {
 		return false
 	}
 	r.players, r.dealer, r.me = a.Players, a.Dealer, -1
@@ -129,7 +156,11 @@ func (r *round) start(a action) bool {
 			r.p.LeftTiles34[t] = 0
 		}
 	}
-	if !r.identify(a.Self) {
+	return r.identify(a.Self)
+}
+
+func (r *round) start(a action) bool {
+	if (len(a.Tiles) != 13 && len(a.Tiles) != 14) || !r.initTable(a) {
 		return false
 	}
 	if len(a.Tiles) == 14 {
