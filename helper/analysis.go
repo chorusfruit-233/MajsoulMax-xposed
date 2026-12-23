@@ -58,6 +58,13 @@ func plainHand(hand string) *model.PlayerInfo {
 func practice(hand string) advice { return practiceWith(hand, nil, false) }
 
 func practiceWith(hand string, plan *search, neural bool) advice {
+	return practiceFor(hand, plan, neural, 4)
+}
+
+func practiceFor(hand string, plan *search, neural bool, players int) advice {
+	if players == 0 {
+		players = 4
+	}
 	bad := advice{Heading: "请检查手牌", Note: "输入 13 或 14 张牌，同一种牌最多四张。", Invalid: true}
 	hand = strings.TrimSpace(hand)
 	if len(hand) > 96 || strings.Count(hand, "#") > 1 || strings.HasSuffix(hand, "#") {
@@ -93,15 +100,36 @@ func practiceWith(hand string, plan *search, neural bool) advice {
 		reds = p.NumRedFives
 	}
 	n := util.CountOfTiles34(p.HandTiles34) + 3*len(p.Melds)
-	if n != 13 && n != 14 {
+	if n != 13 && n != 14 || players != 3 && players != 4 {
 		return bad
 	}
+	if players == 3 {
+		bad.Note = "三麻只有一万、九万，不能吃牌，赤五筒和赤五索各最多一张。"
+		for _, m := range p.Melds {
+			if m.MeldType == model.MeldTypeChi {
+				return bad
+			}
+		}
+		for t := 1; t < 8; t++ {
+			if p.LeftTiles34[t] != 4 {
+				return bad
+			}
+			p.LeftTiles34[t] = 0
+		}
+		if p.NumRedFives[1] > 1 || p.NumRedFives[2] > 1 {
+			return bad
+		}
+	}
 	p.IsParent = true
-	r := round{p: p, players: 4, nextSeat: 1, preview: true, neural: neural}
+	r := round{p: p, players: players, nextSeat: 1, preview: true, neural: neural}
+	r.canNorth = players == 3 && n == 14 && p.HandTiles34[30] > 0
 	r.setWall(nil, openingWall(r.players))
 	copy(r.red[:], reds)
 	a := r.analyzeWith(plan)
 	a.Context = "东家"
+	if players == 3 {
+		a.Context += " · 三麻"
+	}
 	if neural && n == 14 && len(p.Melds) == 0 && plan != nil && a.Heading != "和牌形" {
 		a.Mortal = r.practiceMortal()
 	}

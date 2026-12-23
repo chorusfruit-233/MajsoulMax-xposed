@@ -71,7 +71,7 @@ func consumeMode(raw []byte, applyOnly, neural bool) (out []byte) {
 	}
 	var a advice
 	if event.Name == "practice" {
-		a = practiceWith(event.Hand, &pending, neural)
+		a = practiceFor(event.Hand, &pending, neural, event.Players)
 	} else {
 		deadline := time.Now().Add(8 * time.Millisecond)
 		if event.Name != "refresh" {

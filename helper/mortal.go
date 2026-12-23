@@ -10,10 +10,11 @@ import (
 // Only the initial response needs a replay. The model runs independently
 // of the sliced Go search and only in the app's own process or the game.
 type mortalInput struct {
-	Replay    string     `json:"replay"`
-	Labels    [46]string `json:"labels"`
-	Reach     [37]bool   `json:"reach"`
-	Indicator string     `json:"indicator,omitempty"`
+	Players   int      `json:"players"`
+	Replay    string   `json:"replay"`
+	Labels    []string `json:"labels"`
+	Reach     [37]bool `json:"reach"`
+	Indicator string   `json:"indicator,omitempty"`
 }
 
 func mjTile(s string) string {
@@ -35,7 +36,7 @@ type mjEvent map[string]any
 // for reconnects. A snapshot alone cannot reconstruct discard order.
 func (r *round) replay() []mjEvent {
 	first := r.history[0]
-	var hands [4][13]string
+	hands := make([][13]string, r.players)
 	for i := range hands {
 		for j := range hands[i] {
 			hands[i][j] = "?"
@@ -77,6 +78,8 @@ func (r *round) replay() []mjEvent {
 			if a.Seat == r.me {
 				e["pai"] = mjTile(a.Tile)
 			}
+		case "north":
+			e["type"], e["pai"] = "nukidora", "N"
 		case "discard":
 			if a.Riichi {
 				declaring = a.Seat
@@ -84,6 +87,9 @@ func (r *round) replay() []mjEvent {
 			}
 			e["type"], e["pai"], e["tsumogiri"] = "dahai", mjTile(a.Tile), a.Tsumogiri
 		case "meld":
+			if r.players == 3 && a.Mode == 0 {
+				return nil
+			}
 			e["type"] = []string{"chi", "pon", "daiminkan"}[a.Mode]
 			var used []string
 			for i, s := range a.Tiles {
@@ -129,7 +135,11 @@ func (r *round) replay() []mjEvent {
 }
 
 func (r *round) mortalInput() *mortalInput {
-	if r.players != 4 || r.me < 0 || len(r.history) == 0 || r.p.IsRiichi || r.ron || r.tsumo {
+	if r.players != 4 && r.players != 3 || r.me < 0 || len(r.history) == 0 || r.ron || r.tsumo {
+		return nil
+	}
+	north := r.players == 3 && r.canNorth && r.p.HandTiles34[30] > 0 && r.p.LeftDrawTilesCount > 0
+	if r.p.IsRiichi && (!north || r.drawn != "4z") {
 		return nil
 	}
 	last := r.history[len(r.history)-1]
@@ -145,7 +155,13 @@ func (r *round) mortalInput() *mortalInput {
 	if err != nil {
 		return nil
 	}
-	m := &mortalInput{Replay: string(raw)}
+	// Both layouts end with pon, kan, win, abort and pass. Sanma
+	// replaces the three chi positions with a single North action.
+	actions := 46
+	if r.players == 3 {
+		actions = 44
+	}
+	m := &mortalInput{Replay: string(raw), Players: r.players, Labels: make([]string, actions)}
 	// Intersect libriichi's legal mask with the game's operation list. Do
 	// not turn an action index into a button or a command to the client.
 	if discard {
@@ -158,16 +174,19 @@ func (r *round) mortalInput() *mortalInput {
 				continue
 			}
 			m.Labels[i] = "打 " + tileName(t, red)
-			if r.riichiBlock(&candidate{discard: t, red: red}) == "" {
+			if !r.p.IsRiichi && r.riichiBlock(&candidate{discard: t, red: red}) == "" {
 				m.Reach[i] = true
 				m.Labels[37] = "立直"
 			}
 		}
+		if north {
+			m.Labels[38] = "拔北"
+		}
 		if last.CanAbort {
-			m.Labels[44] = "九种九牌"
+			m.Labels[actions-2] = "九种九牌"
 		}
 	} else {
-		m.Labels[45] = "跳过"
+		m.Labels[actions-1] = "跳过"
 		called, _ := tile(r.offered)
 		for _, choice := range r.calls {
 			_, name := r.tryCall(choice)
@@ -177,15 +196,18 @@ func (r *round) mortalInput() *mortalInput {
 			a, b, _ := strings.Cut(choice, "|")
 			x, _ := tile(a)
 			y, _ := tile(b)
-			index := 41
+			index := actions - 5
 			if x != y {
+				if r.players == 3 {
+					continue
+				}
 				index = 38 + called - min(called, x, y)
 			}
 			m.Labels[index] = name
 		}
 	}
 	if last.CanKan {
-		m.Labels[42] = "杠"
+		m.Labels[actions-4] = "杠"
 	}
 	return m
 }
@@ -194,6 +216,9 @@ func (r *round) mortalInput() *mortalInput {
 // indicator and disclose it with the model result, never on a live hand.
 func (r *round) practiceMortal() *mortalInput {
 	a := action{Name: "start", Scores: []int{25000, 25000, 25000, 25000}}
+	if r.players == 3 {
+		a.Scores = []int{35000, 35000, 35000}
+	}
 	for t, n := range r.p.HandTiles34 {
 		if t >= 27 && n < 4 && len(a.Doras) == 0 {
 			a.Doras = []string{util.Mahjong[t]}

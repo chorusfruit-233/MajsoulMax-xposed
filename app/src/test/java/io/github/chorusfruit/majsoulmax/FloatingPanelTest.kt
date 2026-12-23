@@ -124,6 +124,21 @@ class FloatingPanelTest {
         }
     }
 
+    @Test fun sanmaPreviewUsesDedicatedModel() {
+        assumeTrue(System.getProperty("os.name") == "Linux")
+        ready()
+        compose.onNodeWithText("牌局").performClick()
+        compose.onNodeWithText("神经网络分析").performScrollTo().performClick()
+        compose.onNodeWithText("三麻").performScrollTo().performClick()
+        compose.onNodeWithText("选牌").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("加入二万").assertDoesNotExist()
+        compose.onNodeWithContentDescription("加入赤五万").assertDoesNotExist()
+        compose.onNodeWithText("取消").performScrollTo().performClick()
+        compose.onNodeWithText("模型示例").performScrollTo().performClick()
+        waitFor { text("Mortal 三麻 · 拔北") != null }
+        compose.runOnIdle { control("关闭面板").performClick() }
+    }
+
     @Test fun neuralSwitchRunsModelExampleWithoutEnablingTheGameOrHttp() {
         assumeTrue(System.getProperty("os.name") == "Linux")
         val app = ready()

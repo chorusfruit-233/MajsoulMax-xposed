@@ -24,8 +24,8 @@ android {
     defaultConfig {
         minSdk = minimumApi
         targetSdk = 37
-        versionCode = 10012
-        versionName = "1.0.0-test.13"
+        versionCode = 10013
+        versionName = "1.0.0-test.14"
         ndk {
             abiFilters += architectures.keys
         }
@@ -54,10 +54,13 @@ val ndkRoot = androidComponents.sdkComponents.ndkDirectory
 val mortalDir = layout.buildDirectory.dir("generated/mortal")
 val hostEncoder = mortalDir.map { it.dir("encoder/target/release") }
 val mortalTask = tasks.register<BuildMortal>("buildMortal") {
-    inputs.dir(rootProject.file("mortal"))
+    inputs.files(rootProject.fileTree("mortal") {
+        include("Cargo.toml", "Cargo.lock", "lib.rs", "prepare.py", "sanma.onnx")
+    })
     inputs.property("ndk", android.ndkVersion!!)
     if (System.getProperty("os.name") == "Linux") {
         outputs.file(hostEncoder.map { it.file("libmortal_encoder.so") })
+        outputs.file(hostEncoder.map { it.file("libsanma_encoder.so") })
     }
     val prepare = rootProject.file("mortal/prepare.py")
     doFirst {

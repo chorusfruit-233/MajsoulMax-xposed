@@ -67,7 +67,7 @@ return function(M, emit, json, neural)
             row.tiles, row.left = M.list(msg.tiles), M.optional(msg, "left_tile_count")
             -- Public round scores, never account balances. Traditional mode
             -- continues to receive just the local riichi eligibility flag.
-            if row.players == 4 and neural and neural() and #(msg.scores or {}) == 4 then
+            if (row.players == 3 or row.players == 4) and neural and neural() and #(msg.scores or {}) == row.players then
                 row.scores = M.list(msg.scores)
                 row.honba, row.kyotaku = msg.ben or 0, msg.liqibang or 0
             end

@@ -40,7 +40,7 @@ type opponent struct {
 type round struct {
 	firstDeadline       time.Time // only set on a live analysis snapshot
 	neural              bool      // chosen per analysis, never part of a restored hand
-	history             []action  // four-player decisions since a verified start
+	history             []action  // decisions since a verified start
 	recovery            *recovery
 	step                int
 	last                actionKey
@@ -133,7 +133,7 @@ func (r *round) apply(a action) {
 		*r = round{step: a.Step}
 		if !r.start(a) {
 			*r = round{status: outOfSync}
-		} else if r.players == 4 && len(a.Scores) == 4 && len(a.Doras) == 1 {
+		} else if len(a.Scores) == r.players && len(a.Doras) == 1 {
 			r.history = []action{a}
 		}
 		return

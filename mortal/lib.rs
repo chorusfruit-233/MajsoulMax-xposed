@@ -29,7 +29,14 @@ struct Request {
 
 fn encode(bytes: &[u8], reach: bool) -> Option<Vec<f32>> {
     let Request { seat, hand, red, events } = serde_json::from_slice(bytes).ok()?;
-    if seat > 3 || events.len() > 512 || !matches!(events.first(), Some(Event::StartKyoku { .. })) {
+    if seat >= PLAYERS || events.len() > 512 || !matches!(events.first(), Some(Event::StartKyoku { .. })) {
+        return None;
+    }
+    if hand.len() != 34 || red.iter().any(|&r| r > 1) {
+        return None;
+    }
+    #[cfg(feature = "sanma")]
+    if hand[1..8].iter().any(|&n| n != 0) || red[0] != 0 {
         return None;
     }
     let mut player = PlayerState::new(seat);
@@ -44,14 +51,17 @@ fn encode(bytes: &[u8], reach: bool) -> Option<Vec<f32>> {
         if !player.last_cans().can_riichi { return None; }
         player.update(&Event::Reach { actor: seat }).ok()?;
     }
-    let (obs, mask) = player.encode_obs(4, false);
+    let (obs, mask) = player.encode_obs(consts::MAX_VERSION, false);
     let mut values = obs.as_slice()?.to_vec();
     values.extend(mask.iter().map(|&v| if v { 1.0 } else { 0.0 }));
     Some(values)
 }
 
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_io_github_chorusfruit_majsoulmax_Mortal_encode(
+const PLAYERS: u8 = if cfg!(feature = "sanma") { 3 } else { 4 };
+
+#[cfg_attr(feature = "sanma", unsafe(export_name = "Java_io_github_chorusfruit_majsoulmax_Mortal_encodeSanma"))]
+#[cfg_attr(not(feature = "sanma"), unsafe(export_name = "Java_io_github_chorusfruit_majsoulmax_Mortal_encode"))]
+pub extern "system" fn encode_jni(
     env: JNIEnv<'_>, _: JClass<'_>, data: JByteArray<'_>, reach: jboolean,
 ) -> jfloatArray {
     // Treat malformed or unsupported replays as unavailable. Never unwind into the JVM.

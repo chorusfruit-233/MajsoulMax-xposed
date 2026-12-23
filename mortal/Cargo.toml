@@ -23,6 +23,7 @@ serde_with = "3"
 tinyvec = { version = "1", features = ["alloc", "serde", "rustc_1_57"] }
 
 [features]
+sanma = []
 sp_reproduce_cpp_ver = []
 
 [profile.release]

@@ -286,7 +286,7 @@ test("local riichi eligibility excludes balances and respects turn offers", func
     assert(json.decode(data[5][3]).noRiichi)
 end)
 
-test("Mortal only receives public scores during four-player neural mode", function()
+test("Mortal only receives public scores during neural mode", function()
     local data, emit = sink()
     local enabled = true
     local routes = panel(M, emit, json, function() return enabled end)
@@ -299,6 +299,14 @@ test("Mortal only receives public scores during four-player neural mode", functi
     enabled = false
     routes.ActionNewRound(start)
     assert(not json.decode(data[5][3]).scores)
+    start.scores = {35000,34000,36000}
+    routes.ActionNewRound(start)
+    assert(not json.decode(data[5][4]).scores)
+    enabled = true
+    start.operation = {seat=0,operation_list={{type=11}}}
+    routes.ActionNewRound(start)
+    local sanma = json.decode(data[5][5])
+    assert(sanma.players == 3 and #sanma.scores == 3 and sanma.canNorth and not sanma.tiles1)
 end)
 
 test("live settings reuse wrappers, preserve seat and switch off stale routes", function()

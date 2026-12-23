@@ -28,10 +28,10 @@ internal fun GamePage(app: MaxApp) {
         Caption("先显示切牌建议，再按本机速度逐摸推演，算力充足时可算至流局。新牌到来时优先处理。开关自动同步。拖动标题移动面板，轻点收起或展开。",
             Modifier.padding(bottom = 10.dp))
         DividerLine()
-        Toggle("神经网络分析", s.neuralMode, "四麻使用 Mortal-S42，三麻和牌局信息不全时用轻量模型。本机运行，关闭后使用传统算法。") {
+        Toggle("神经网络分析", s.neuralMode, "四麻使用 Mortal-S42，三麻使用 Mortal 移植版和自训模型。均在本机运行，关闭后使用传统算法。") {
             settings(s.copy(neuralMode = it))
         }
-        if (s.neuralMode) Caption("请在开局前开启，以便读取本局公开点数和出牌顺序。Mortal-S42 的建议显示在牌效参考上方。")
+        if (s.neuralMode) Caption("请在开局前开启。助手会按人数自动选择模型，牌局记录不全时保留本地牌效参考。")
         DividerLine()
         Practice(s.neuralMode)
     }

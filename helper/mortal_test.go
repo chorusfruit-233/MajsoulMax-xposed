@@ -47,7 +47,7 @@ func TestMortalOmitsPrivateDrawsAndDeduplicatesRiichi(t *testing.T) {
 	}
 }
 
-func TestMortalRequiresFullFourPlayerHistory(t *testing.T) {
+func TestMortalRequiresFullHistory(t *testing.T) {
 	a := start("12334m456p678s557z", 0)
 	a.Doras = []string{"3s"}
 	var r round
@@ -64,6 +64,52 @@ func TestMortalRequiresFullFourPlayerHistory(t *testing.T) {
 	}
 	r.update(sanmaOffer("123456p34678s55z4z"))
 	if r.mortalInput() != nil {
-		t.Fatal("sanma routed to four-player model")
+		t.Fatal("sanma missing scores or indicator")
+	}
+}
+
+func TestSanmaPolicyReplayAndLegalActions(t *testing.T) {
+	a := sanmaOffer("123406p34678s55z4z")
+	a.Doras, a.Scores = []string{"9m"}, []int{35000, 35000, 35000}
+	a.CanKan, a.CanAbort = true, true
+	var r round
+	r.update(a)
+	m := r.mortalInput()
+	if m == nil || m.Players != 3 || len(m.Labels) != 44 || m.Labels[38] != "拔北" ||
+		m.Labels[40] != "杠" || m.Labels[42] != "九种九牌" || m.Labels[35] != "打 赤五筒" ||
+		m.Labels[13] != "" || !strings.Contains(m.Replay, "5pr") {
+		t.Fatal(m)
+	}
+	r.canNorth = false
+	if r.mortalInput().Labels[38] != "" {
+		t.Fatal("no offer")
+	}
+	r.update(action{Name: "north", Seat: 0})
+	if r.mortalInput() != nil {
+		t.Fatal("wait for replacement")
+	}
+	r.update(action{Name: "draw", Seat: 0, Tile: "2z"})
+	r.update(action{Name: "discard", Seat: 0, Tile: "2z", Tsumogiri: true})
+	r.update(action{Name: "draw", Seat: 1})
+	r.update(action{Name: "north", Seat: 1})
+	r.update(action{Name: "draw", Seat: 1, Tile: "1m"})
+	r.update(action{Name: "discard", Seat: 1, Tile: "5z", Calls: []string{"5z|5z"}})
+	m = r.mortalInput()
+	if m == nil || m.Labels[38] != "" || !strings.Contains(m.Labels[39], "碰") || m.Labels[43] != "跳过" ||
+		strings.Count(m.Replay, "nukidora") != 2 || strings.Contains(m.Replay, "1m") {
+		t.Fatal(m)
+	}
+}
+
+func TestSanmaPractice(t *testing.T) {
+	for _, invalid := range []string{"12334m456p678s557z", "123456p34678s55z4z#123s", "123456p34678s#123s", "123456p34678s#333m", "123400p34678s55z4z"} {
+		if !practiceFor(invalid, &search{}, true, 3).Invalid {
+			t.Fatalf("accepted %s", invalid)
+		}
+	}
+	a := practiceFor("123456p34678s55z4z", &search{}, true, 3)
+	if a.Mortal == nil || a.Mortal.Players != 3 || a.Mortal.Labels[38] != "拔北" ||
+		!strings.Contains(a.Mortal.Replay, "[35000,35000,35000]") || a.Heading != "建议拔北" {
+		t.Fatal(a)
 	}
 }

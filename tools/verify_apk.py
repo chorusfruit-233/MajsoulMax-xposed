@@ -48,7 +48,8 @@ def verify(apk):
               "Expected all 37 mahjong faces, including red fives")
         for path in ("wardrobe_names.json", "licenses/mahjong-helper.txt", "licenses/go.txt", "licenses/tiles.txt", *faces):
             check(z.read("assets/" + path) == (assets / path).read_bytes(), f"Wrong asset: {path}")
-        for path in ("mortal-agpl.txt", "s42-LICENSE.txt", "s42-NOTICE.txt", "onnxruntime.txt", "mortal.txt"):
+        for path in ("mortal-agpl.txt", "s42-LICENSE.txt", "s42-NOTICE.txt", "onnxruntime.txt", "mortal.txt",
+                     "mortal-sanma.txt"):
             check(z.read("assets/licenses/" + path) == (assets / "licenses" / path).read_bytes(), f"Wrong license: {path}")
         with z.open("assets/mortal/s42.onnx") as stream:
             digest = hashlib.sha256()
@@ -56,6 +57,8 @@ def verify(apk):
                 digest.update(block)
         check(digest.hexdigest() == "30381bf21389e2d25d3edf48fed11bf772336ef3daeee67d1bdae7fb9dd30cb4",
               "Mortal-S42 model mismatch")
+        sanma = pathlib.Path(__file__).resolve().parents[1] / "mortal/sanma.onnx"
+        check(z.read("assets/mortal/sanma.onnx") == sanma.read_bytes(), "Sanma policy mismatch")
 
         def resource(path):
             return z.read("META-INF/xposed/" + path).decode().strip()
@@ -87,6 +90,7 @@ def verify(apk):
         for abi in sorted(ABIS):
             for lib, needed in [(native, {"native_init", jni + "_NativeBridge_configure"}),
                                 ("libmortal_encoder.so", {jni + "_Mortal_encode"}),
+                                ("libsanma_encoder.so", {jni + "_Mortal_encodeSanma"}),
                                 ("libonnxruntime.so", {"OrtGetApiBase"}),
                                 ("libonnxruntime4j_jni.so", set()),
                                 ("libmahjonghelper.so", {jni + "_MahjongEngine_analyze", jni + "_MahjongEngine_step"})]:
@@ -103,7 +107,7 @@ def verify(apk):
                     elf = subprocess.check_output(["readelf", "-lW", library], text=True)
                     loads = [int(line.split()[-1], 16) for line in elf.splitlines() if line.strip().startswith("LOAD ")]
                     check(loads and min(loads) >= 16384, f"{lib} needs 16 KiB page support")
-        print(f"{apk}: API 102, Java + native entry points, mahjong-helper, Mortal-S42, both ARM ABIs, scope OK")
+        print(f"{apk}: API 102, Java + native entry points, mahjong-helper, Mortal-S42 + sanma, both ARM ABIs, scope OK")
 
 
 if __name__ == "__main__":

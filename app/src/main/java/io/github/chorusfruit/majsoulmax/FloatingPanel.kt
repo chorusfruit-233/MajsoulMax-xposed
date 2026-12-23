@@ -25,6 +25,7 @@ internal class FloatingPanel(private val preview: Boolean = false, private val o
     private var view: PanelView? = null
     private var advice = Advice.waiting
     private var policy = ""
+    private var policyName = ""
     private var indicator = ""
     private var recommendation: String? = null
     private var collapsed: Boolean? = null
@@ -64,7 +65,8 @@ internal class FloatingPanel(private val preview: Boolean = false, private val o
         if (!preserveScroll) {
             recommendation = null
             indicator = result.mortal?.indicator.orEmpty()
-            policy = if (result.mortal == null) "" else "Mortal-S42 · 分析中…"
+            policyName = result.mortal?.model?.title.orEmpty()
+            policy = if (result.mortal == null) "" else "$policyName · 分析中…"
         }
         advice = if (result.mortal == null) result else result.copy(mortal = null)
         view?.render(preserveScroll)
@@ -73,7 +75,7 @@ internal class FloatingPanel(private val preview: Boolean = false, private val o
     fun showMortal(decision: String?) {
         if (closed || policy.isEmpty()) return
         recommendation = decision
-        policy = if (decision == null) "Mortal-S42 不可用 · 显示本地参考" else "Mortal-S42 · $decision"
+        policy = if (decision == null) "$policyName 不可用 · 显示本地参考" else "$policyName · $decision"
         view?.render(preserveScroll = true)
     }
 

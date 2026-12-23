@@ -11,7 +11,8 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 @Serializable
 internal data class Advice(
@@ -71,8 +72,12 @@ internal object MahjongEngine {
             .getOrNull()
     }
 
-    fun practice(hand: String, neural: Boolean = false) =
-        read(json.encodeToString(mapOf("name" to "practice", "hand" to hand)).toByteArray(), neural = neural)
+    fun practice(hand: String, neural: Boolean = false, sanma: Boolean = false) =
+        read(buildJsonObject {
+            put("name", "practice")
+            put("hand", hand)
+            put("players", if (sanma) 3 else 4)
+        }.toString().encodeToByteArray(), neural = neural)
 }
 
 /**
