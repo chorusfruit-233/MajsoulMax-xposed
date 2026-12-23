@@ -130,7 +130,10 @@ class FloatingPanelTest {
         compose.onNodeWithText("牌局").performClick()
         compose.onNodeWithText("神经网络分析").performScrollTo().performClick()
         compose.onNodeWithText("模型示例").performScrollTo().performClick()
-        waitFor { text("神经网络 · 5 摸预计降 1.01 向听") != null }
+        waitFor { text("轻量模型 · 5 摸预计降 1.01 向听") != null }
+        waitFor {
+            root.descendants.filterIsInstance<TextView>().any { it.text.startsWith("Mortal-S42 · 打 ") }
+        }
         compose.runOnIdle {
             assertTrue(app.draft.settings.neuralMode)
             assertFalse(app.draft.settings.panelSwitch)
@@ -138,7 +141,7 @@ class FloatingPanelTest {
             assertNotNull(text("打 西风"))
         }
         compose.onNodeWithText("神经网络分析").performScrollTo().performClick()
-        waitFor { text("神经网络 · 5 摸预计降 1.01 向听") == null }
+        waitFor { text("轻量模型 · 5 摸预计降 1.01 向听") == null }
         compose.runOnIdle {
             assertFalse(app.draft.settings.neuralMode)
             assertNotNull(text("●  离线试算  ·  东家"))
@@ -163,12 +166,12 @@ class FloatingPanelTest {
             events.update(neural)
             checkNotNull(text("●  麻将助手  ·  东一局"))
         }
-        waitFor { text("神经网络 · 5 摸预计降 1.35 向听") != null }
+        waitFor { text("轻量模型 · 5 摸预计降 1.35 向听") != null }
         compose.runOnIdle {
             assertSame(title, text("●  麻将助手  ·  东一局"))
             events.update(base)
         }
-        waitFor { text("神经网络 · 5 摸预计降 1.35 向听") == null }
+        waitFor { text("轻量模型 · 5 摸预计降 1.35 向听") == null }
         compose.runOnIdle {
             assertSame(title, text("●  麻将助手  ·  东一局"))
             assertNotNull(text("打 八索"))

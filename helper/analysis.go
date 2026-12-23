@@ -102,6 +102,9 @@ func practiceWith(hand string, plan *search, neural bool) advice {
 	copy(r.red[:], reds)
 	a := r.analyzeWith(plan)
 	a.Context = "东家"
+	if neural && n == 14 && len(p.Melds) == 0 && plan != nil && a.Heading != "和牌形" {
+		a.Mortal = r.practiceMortal()
+	}
 	return a
 }
 

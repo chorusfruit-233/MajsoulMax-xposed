@@ -25,6 +25,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private val example = "1m2m3m3m4m4p5p6p6s7s8s5z5z7z".chunked(2)
@@ -62,6 +63,14 @@ internal fun Practice(neuralMode: Boolean) {
                 }
                 panel.show(result)
                 panel.attach(activity)
+                result.mortal?.let { request ->
+                    launch(Dispatchers.Main.immediate) {
+                        val decision = withContext(Dispatchers.Default) {
+                            Mortal.recommend(request) { activity.assets.open(Mortal.ASSET).use(Mortal::read) }
+                        }
+                        panel.showMortal(decision)
+                    }
+                }
                 val refined = withContext(Dispatchers.Default) {
                     MahjongEngine.refine(result, System.nanoTime() + 150_000_000L) { isActive }
                 }
@@ -69,7 +78,7 @@ internal fun Practice(neuralMode: Boolean) {
             }
         }
     }
-    Line("离线试算", if (neuralMode) "神经网络 · 本机运行" else "无需启动游戏或连接框架") {
+    Line("离线试算", if (neuralMode) "Mortal-S42 · 本机运行" else "无需启动游戏或连接框架") {
         Row {
             if (neuralMode) {
                 TextButton(onClick = {

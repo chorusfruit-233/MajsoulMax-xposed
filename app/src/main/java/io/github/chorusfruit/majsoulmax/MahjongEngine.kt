@@ -27,6 +27,7 @@ internal data class Advice(
     val defense: String = "",
     val forecast: String = "",
     val neural: String = "",
+    val mortal: MortalInput? = null,
     val idle: Boolean = false,
     val invalid: Boolean = false,
     val ticket: Long = 0,
@@ -116,7 +117,7 @@ internal class SearchBudget(
 }
 
 /** Consume events in order. Only show the newest result, never a backlog of stale prompts. */
-internal class TableAssistant(modulePath: String? = null, private var neuralMode: Boolean = false) {
+internal class TableAssistant(private val modulePath: String? = null, private var neuralMode: Boolean = false) {
     private val ui = Handler(Looper.getMainLooper())
     private val generation = AtomicLong()
     private val lifecycle = AtomicLong()
@@ -126,15 +127,19 @@ internal class TableAssistant(modulePath: String? = null, private var neuralMode
     private val worker = ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS, ArrayBlockingQueue(1024)).apply {
         allowCoreThreadTimeOut(true)
     }
+    // Inference is independent of state updates. Keep at most the latest
+    // waiting decision when another draw arrives during session startup.
+    private val policy = ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS, ArrayBlockingQueue(1),
+        ThreadPoolExecutor.DiscardOldestPolicy()).apply { allowCoreThreadTimeOut(true) }
     val panel = FloatingPanel { stop() }
 
     init {
-        if (modulePath != null) {
+        modulePath?.let { path ->
             // Never queue the first hand behind PNG decoding. Text remains
             // readable until the complete, immutable tile set is available.
             worker.execute { MahjongEngine.warmUp() }
             thread(name = "MajsoulMax-Tiles", priority = Thread.MIN_PRIORITY) {
-                runCatching { TileArt.fromModule(modulePath) }
+                runCatching { TileArt.fromModule(path) }
                     .onSuccess { ui.post { if (!worker.isShutdown) panel.refreshTiles() } }
                     .onFailure { Log.w(TAG, "无法加载牌面，将使用文字提示") }
             }
@@ -175,6 +180,14 @@ internal class TableAssistant(modulePath: String? = null, private var neuralMode
             ui.post {
                 if (generation.get() == index) panel.show(advice)
             }
+            advice.mortal?.let { input ->
+                policy.execute {
+                    if (generation.get() == index) {
+                        val decision = modulePath?.let { Mortal.fromModule(it, input) }
+                        ui.post { if (generation.get() == index) panel.showMortal(decision) }
+                    }
+                }
+            }
             val epoch = lifecycle.get()
             fun current() = visible && lifecycle.get() == epoch && generation.get() == index
             val refined = MahjongEngine.refine(advice, deadline, ::current)
@@ -198,6 +211,7 @@ internal class TableAssistant(modulePath: String? = null, private var neuralMode
     fun stop() {
         generation.incrementAndGet()
         worker.shutdownNow()
+        policy.shutdownNow()
         detach()
     }
 }

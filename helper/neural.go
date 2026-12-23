@@ -112,7 +112,7 @@ func neuralStatus(gain float64, draws int) string {
 		return "模型不可用 · 使用传统算法"
 	}
 	if draws == 0 {
-		return "神经网络模式 · 本巡按规则判断"
+		return "牌效参考 · 本巡按规则判断"
 	}
-	return fmt.Sprintf("神经网络 · %d 摸预计降 %.2f 向听", draws, gain)
+	return fmt.Sprintf("轻量模型 · %d 摸预计降 %.2f 向听", draws, gain)
 }

@@ -1,6 +1,6 @@
 -- Private in-process feed. Never consult the HTTP filters, copy opaque bytes,
 -- or pass account identifiers, player profiles or network messages to Go.
-return function(M, emit, json)
+return function(M, emit, json, neural)
     local handlers = {}
     local account, me, players, pending, header
     local active, reconnecting, since
@@ -65,6 +65,12 @@ return function(M, emit, json)
             row.players = players and players > 0 and players or #(msg.scores or {})
             row.self, row.dealer, row.wind = me, msg.ju or 0, msg.chang or 0
             row.tiles, row.left = M.list(msg.tiles), M.optional(msg, "left_tile_count")
+            -- Public round scores, never account balances. Traditional mode
+            -- continues to receive just the local riichi eligibility flag.
+            if row.players == 4 and neural and neural() and #(msg.scores or {}) == 4 then
+                row.scores = M.list(msg.scores)
+                row.honba, row.kyotaku = msg.ben or 0, msg.liqibang or 0
+            end
         else
             row.seat = msg.seat or 0
             if kind == "reach" then return row end
@@ -73,6 +79,7 @@ return function(M, emit, json)
                 if not me or me == row.seat then row.tile = msg.tile end
             elseif kind == "discard" then
                 row.tile, row.riichi = msg.tile, msg.is_liqi or msg.is_wliqi or false
+                row.tsumogiri = msg.moqie or false
             elseif kind == "meld" then
                 row.mode, row.tiles, row.froms = msg.type or 0, M.list(msg.tiles), M.list(msg.froms)
             elseif kind == "kan" then
@@ -107,6 +114,8 @@ return function(M, emit, json)
                             row.calls[#row.calls+1] = combination
                         end
                     end
+                elseif action.type == 4 or action.type == 5 or action.type == 6 then row.canKan = true
+                elseif action.type == 10 then row.canAbort = true
                 elseif ownTurn and action.type == 11 and (not M.optional(op, "seat") or op.seat == row.self) then
                     row.canNorth = true
                 elseif action.type == 8 then row.tsumo = true

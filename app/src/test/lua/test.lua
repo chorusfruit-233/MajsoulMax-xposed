@@ -286,6 +286,21 @@ test("local riichi eligibility excludes balances and respects turn offers", func
     assert(json.decode(data[5][3]).noRiichi)
 end)
 
+test("Mortal only receives public scores during four-player neural mode", function()
+    local data, emit = sink()
+    local enabled = true
+    local routes = panel(M, emit, json, function() return enabled end)
+    local start = {scores={22000,27000,25000,24000}, ben=2, liqibang=2, tiles={}, tiles1={"private"}}
+    routes.ActionNewRound(start)
+    local a = json.decode(data[5][1])
+    assert(a.scores[2]==27000 and a.honba==2 and a.kyotaku==2 and not a.tiles1)
+    routes.ActionDiscardTile({seat=2,tile="7s",moqie=true})
+    assert(json.decode(data[5][2]).tsumogiri)
+    enabled = false
+    routes.ActionNewRound(start)
+    assert(not json.decode(data[5][3]).scores)
+end)
+
 test("live settings reuse wrappers, preserve seat and switch off stale routes", function()
     local s, data, emit = fixture(), sink()
     local function class()

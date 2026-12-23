@@ -20,23 +20,24 @@ var pending search
 var serial int64
 
 type advice struct {
-	Heading  string `json:"heading"`
-	Metric   string `json:"metric,omitempty"`
-	Decision string `json:"decision,omitempty"`
-	Reason   string `json:"reason,omitempty"`
-	Context  string `json:"context,omitempty"`
-	Counts   string `json:"counts,omitempty"`
-	Waits    string `json:"waits,omitempty"`
-	Other    string `json:"other,omitempty"`
-	Note     string `json:"note,omitempty"`
-	Forecast string `json:"forecast,omitempty"`
-	Neural   string `json:"neural,omitempty"`
-	Defense  string `json:"defense,omitempty"`
-	Idle     bool   `json:"idle,omitempty"`
-	Invalid  bool   `json:"invalid,omitempty"`
-	Ticket   int64  `json:"ticket,omitempty"`
-	Depth    int    `json:"depth,omitempty"`
-	Samples  int    `json:"samples,omitempty"`
+	Heading  string       `json:"heading"`
+	Metric   string       `json:"metric,omitempty"`
+	Decision string       `json:"decision,omitempty"`
+	Reason   string       `json:"reason,omitempty"`
+	Context  string       `json:"context,omitempty"`
+	Counts   string       `json:"counts,omitempty"`
+	Waits    string       `json:"waits,omitempty"`
+	Other    string       `json:"other,omitempty"`
+	Note     string       `json:"note,omitempty"`
+	Forecast string       `json:"forecast,omitempty"`
+	Neural   string       `json:"neural,omitempty"`
+	Mortal   *mortalInput `json:"mortal,omitempty"`
+	Defense  string       `json:"defense,omitempty"`
+	Idle     bool         `json:"idle,omitempty"`
+	Invalid  bool         `json:"invalid,omitempty"`
+	Ticket   int64        `json:"ticket,omitempty"`
+	Depth    int          `json:"depth,omitempty"`
+	Samples  int          `json:"samples,omitempty"`
 }
 
 func process(raw []byte) []byte { return consume(raw, false) }
@@ -85,6 +86,9 @@ func consumeMode(raw []byte, applyOnly, neural bool) (out []byte) {
 		snapshot.neural = neural
 		snapshot.firstDeadline = deadline
 		a = snapshot.current(&pending)
+		if neural && snapshot.p != nil && !a.Idle && a.Heading != "和牌形" {
+			a.Mortal = snapshot.mortalInput()
+		}
 	}
 	if pending.limit > 0 {
 		serial++

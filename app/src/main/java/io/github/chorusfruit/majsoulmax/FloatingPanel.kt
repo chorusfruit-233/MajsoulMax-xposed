@@ -24,6 +24,9 @@ import kotlin.math.roundToInt
 internal class FloatingPanel(private val preview: Boolean = false, private val onClose: () -> Unit = {}) {
     private var view: PanelView? = null
     private var advice = Advice.waiting
+    private var policy = ""
+    private var indicator = ""
+    private var recommendation: String? = null
     private var collapsed: Boolean? = null
     private var closed = false
     private var xFraction = if (preview) 0.5f else 0f
@@ -57,9 +60,21 @@ internal class FloatingPanel(private val preview: Boolean = false, private val o
     }
 
     fun show(result: Advice, preserveScroll: Boolean = false) {
-        if (closed || result == advice) return
-        advice = result
+        if (closed) return
+        if (!preserveScroll) {
+            recommendation = null
+            indicator = result.mortal?.indicator.orEmpty()
+            policy = if (result.mortal == null) "" else "Mortal-S42 · 分析中…"
+        }
+        advice = if (result.mortal == null) result else result.copy(mortal = null)
         view?.render(preserveScroll)
+    }
+
+    fun showMortal(decision: String?) {
+        if (closed || policy.isEmpty()) return
+        recommendation = decision
+        policy = if (decision == null) "Mortal-S42 不可用 · 显示本地参考" else "Mortal-S42 · $decision"
+        view?.render(preserveScroll = true)
     }
 
     private inner class PanelView(context: Context) : LinearLayout(context) {
@@ -89,6 +104,8 @@ internal class FloatingPanel(private val preview: Boolean = false, private val o
         private val minimize = label(22, pale)
         private val close = label(22, pale)
         private val heading = label(21, mint, true)
+        private val policyLine = label(17, mint, true)
+        private val reference = label(12, pale)
         private val metric = label(12, mint, true)
         private val reason = label(13, gold, true)
         private val counts = label(13, Color.WHITE, true)
@@ -145,6 +162,9 @@ internal class FloatingPanel(private val preview: Boolean = false, private val o
             metric.setPadding(dp(8), dp(4), dp(8), dp(4))
             metric.background = shape(Color.rgb(34, 79, 68), 8)
             lead.addView(metric, WRAP, WRAP)
+            body.addView(policyLine, MATCH, WRAP)
+            reference.setPadding(0, dp(6), 0, dp(3))
+            body.addView(reference, MATCH, WRAP)
             body.addView(lead, MATCH, WRAP)
             for (line in listOf(reason, counts, waits, neural, note, defense, other, forecast)) {
                 line.setPadding(0, dp(6), 0, 0)
@@ -168,7 +188,7 @@ internal class FloatingPanel(private val preview: Boolean = false, private val o
             val small = compact
             val label = if (preview) "离线试算" else "麻将助手"
             val context = if (advice.context.isNotBlank()) "  ·  ${advice.context}" else ""
-            val summary = if (advice.decision.isBlank()) advice.heading else "${advice.decision} · ${advice.heading}"
+            val summary = recommendation ?: if (advice.decision.isBlank()) advice.heading else "${advice.decision} · ${advice.heading}"
             title.text = if (small) "●  $summary" else "●  $label$context"
             title.setTextColor(if (small) mint else pale)
             title.contentDescription = if (small) "展开面板，$summary" else "$label，拖动可移动，轻点收起"
@@ -178,7 +198,13 @@ internal class FloatingPanel(private val preview: Boolean = false, private val o
             background = shape(Color.argb(242, 13, 38, 35), if (small) 20 else 16).apply {
                 setStroke(dp(1), Color.argb(90, 120, 224, 189))
             }
-            TileArt.leadingTile(title, if (small) advice.heading else "", dp(27))
+            TileArt.leadingTile(title, if (small) summary.substringAfterLast(" · ") else "", dp(27))
+            policyLine.line(TileArt.inline(policy, dp(34)))
+            reference.line(when {
+                policy.isEmpty() -> ""
+                indicator.isNotEmpty() -> "假设指示牌为$indicator · 以下为牌效参考"
+                else -> "以下为牌效与规则参考"
+            })
             TileArt.leadingTile(heading, advice.heading, dp(42))
             heading.line(advice.heading)
             metric.line(advice.decision.ifBlank { advice.metric })

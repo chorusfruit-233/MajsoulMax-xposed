@@ -27,6 +27,10 @@ jobs:
       - name: Test embedded mahjong-helper
         working-directory: helper
         run: go test ./...
+      - name: Install targets for the Mortal encoder
+        run: |
+          rustup toolchain install 1.91.1 --profile minimal --target aarch64-linux-android,armv7-linux-androideabi
+          rustup default 1.91.1
       - uses: gradle/actions/setup-gradle@v4
       - uses: android-actions/setup-android@v3
         with:

@@ -10,7 +10,7 @@ return function(snapshot, emit, json, M, appearance, events, panelEvents)
     if panelEvents then
         feed, clearRestore = panelEvents(M, function(kind, data)
             if settings.panelSwitch then emit(kind, data) end
-        end, json)
+        end, json, function() return settings and settings.neuralMode end)
     end
 
     -- Existing class wrappers dispatch through these upvalues. Build a full

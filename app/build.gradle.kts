@@ -7,6 +7,10 @@ plugins {
 abstract class BuildHelper : Exec() {
     @get:OutputDirectory abstract val libraries: DirectoryProperty
 }
+abstract class BuildMortal : Exec() {
+    @get:OutputDirectory abstract val libraries: DirectoryProperty
+    @get:OutputDirectory abstract val models: DirectoryProperty
+}
 val helperSources = rootProject.layout.projectDirectory.dir("helper")
 val architectures = mapOf("arm64-v8a" to "aarch64-linux-android", "armeabi-v7a" to "armv7a-linux-androideabi")
 val minimumApi = 26
@@ -47,6 +51,20 @@ android {
 // Build an ordinary JNI library with the same NDK and minimum API as the native module.
 // Load this library only on first use.
 val ndkRoot = androidComponents.sdkComponents.ndkDirectory
+val mortalDir = layout.buildDirectory.dir("generated/mortal")
+val hostEncoder = mortalDir.map { it.dir("encoder/target/release") }
+val mortalTask = tasks.register<BuildMortal>("buildMortal") {
+    inputs.dir(rootProject.file("mortal"))
+    inputs.property("ndk", android.ndkVersion!!)
+    if (System.getProperty("os.name") == "Linux") {
+        outputs.file(hostEncoder.map { it.file("libmortal_encoder.so") })
+    }
+    val prepare = rootProject.file("mortal/prepare.py")
+    doFirst {
+        commandLine("python3", prepare, mortalDir.get().asFile, ndkRoot.get().asFile,
+            libraries.get().asFile, models.get().asFile)
+    }
+}
 val helperTasks = architectures.map { (abi, compiler) ->
     tasks.register<BuildHelper>("buildMahjongHelper" + abi.replace("-", "")) {
         libraries.set(layout.buildDirectory.dir("generated/helper/$abi/jniLibs"))
@@ -69,6 +87,8 @@ val helperTasks = architectures.map { (abi, compiler) ->
     }
 }
 androidComponents.onVariants { variant ->
+    variant.sources.jniLibs?.addGeneratedSourceDirectory(mortalTask, BuildMortal::libraries)
+    variant.sources.assets?.addGeneratedSourceDirectory(mortalTask, BuildMortal::models)
     helperTasks.forEach { task ->
         variant.sources.jniLibs?.addGeneratedSourceDirectory(task, BuildHelper::libraries)
     }
@@ -82,6 +102,8 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core:1.7.8")
     implementation("androidx.activity:activity-compose:1.12.2")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.23.2")
+    testRuntimeOnly("com.microsoft.onnxruntime:onnxruntime:1.23.2")
 
     testImplementation("io.github.libxposed:api:102.0.0")
     testImplementation("junit:junit:4.13.2")
@@ -104,7 +126,9 @@ if (System.getProperty("os.name") == "Linux") {
             "-trimpath", "-buildvcs=false", "-o", output.get().asFile, ".")
     }
     tasks.withType<Test>().configureEach {
-        dependsOn(hostHelper)
-        systemProperty("java.library.path", hostDir.get().asFile.absolutePath)
+        dependsOn(hostHelper, mortalTask)
+        systemProperty("java.library.path", listOf(hostDir, hostEncoder).joinToString(File.pathSeparator) {
+            it.get().asFile.absolutePath
+        })
     }
 }

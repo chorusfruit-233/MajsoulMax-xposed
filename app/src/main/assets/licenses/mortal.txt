@@ -1,0 +1,16 @@
+Mortal-S42
+
+Community-trained weights by haor (Apache-2.0).
+https://huggingface.co/haor/Mortal-S42
+ONNX export by xzhe121, unchanged.
+https://huggingface.co/xzhe121/Mortal-S42-onnx
+See s42-LICENSE.txt and s42-NOTICE.txt.
+
+Mortal / libriichi, Copyright (C) 2021-2022 Equim
+https://github.com/Equim-chan/Mortal/tree/0cff2b52982be5b1163aa9a62fb01f03ce91e0d2
+AGPL-3.0-or-later. See mortal-agpl.txt.
+Modified to omit Python, training and arena modules and expose the state
+encoder over JNI. Corresponding source, changes and build instructions:
+https://github.com/chorusfruit-233/MajsoulMax-xposed/tree/1.0.0-test.13/mortal
+
+ONNX Runtime 1.23.2 by Microsoft, MIT. See onnxruntime.txt.

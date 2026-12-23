@@ -2,6 +2,7 @@
 """Check module entry points in the final Android artifact, not just source files."""
 
 import argparse
+import hashlib
 import pathlib
 import struct
 import subprocess
@@ -47,6 +48,14 @@ def verify(apk):
               "Expected all 37 mahjong faces, including red fives")
         for path in ("wardrobe_names.json", "licenses/mahjong-helper.txt", "licenses/go.txt", "licenses/tiles.txt", *faces):
             check(z.read("assets/" + path) == (assets / path).read_bytes(), f"Wrong asset: {path}")
+        for path in ("mortal-agpl.txt", "s42-LICENSE.txt", "s42-NOTICE.txt", "onnxruntime.txt", "mortal.txt"):
+            check(z.read("assets/licenses/" + path) == (assets / "licenses" / path).read_bytes(), f"Wrong license: {path}")
+        with z.open("assets/mortal/s42.onnx") as stream:
+            digest = hashlib.sha256()
+            for block in iter(lambda: stream.read(1048576), b""):
+                digest.update(block)
+        check(digest.hexdigest() == "30381bf21389e2d25d3edf48fed11bf772336ef3daeee67d1bdae7fb9dd30cb4",
+              "Mortal-S42 model mismatch")
 
         def resource(path):
             return z.read("META-INF/xposed/" + path).decode().strip()
@@ -64,7 +73,8 @@ def verify(apk):
             if name.startswith("classes") and name.endswith(".dex"):
                 classes.update(dex_classes(z.read(name)))
         for name in [entry, PACKAGE + ".NativeBridge", PACKAGE + ".MainActivity",
-                     PACKAGE + ".MahjongEngine", PACKAGE + ".FloatingPanel",
+                     PACKAGE + ".MahjongEngine", PACKAGE + ".FloatingPanel", PACKAGE + ".Mortal",
+                     "ai.onnxruntime.OrtSession",
                      "io.github.libxposed.service.XposedProvider"]:
             check("L" + name.replace(".", "/") + ";" in classes, f"Class missing: {name}")
         check(not any(c.startswith("Lio/github/libxposed/api/") for c in classes),
@@ -76,6 +86,9 @@ def verify(apk):
         model = (pathlib.Path(__file__).resolve().parents[1] / "helper/value.bin").read_bytes()
         for abi in sorted(ABIS):
             for lib, needed in [(native, {"native_init", jni + "_NativeBridge_configure"}),
+                                ("libmortal_encoder.so", {jni + "_Mortal_encode"}),
+                                ("libonnxruntime.so", {"OrtGetApiBase"}),
+                                ("libonnxruntime4j_jni.so", set()),
                                 ("libmahjonghelper.so", {jni + "_MahjongEngine_analyze", jni + "_MahjongEngine_step"})]:
                 library = pathlib.Path(directory, lib)
                 data = z.read(f"lib/{abi}/{lib}")
@@ -83,14 +96,14 @@ def verify(apk):
                     check(model and model in data, f"{abi} missing embedded neural weights")
                 library.write_bytes(data)
                 symbols = subprocess.check_output(["readelf", "--dyn-syms", "--wide", library], text=True)
-                exports = {line.split()[-1] for line in symbols.splitlines()
+                exports = {line.split()[7].split("@")[0] for line in symbols.splitlines()
                            if "GLOBAL" in line and "UND" not in line and "DEFAULT" in line}
                 check(needed <= exports, f"{abi}/{lib} missing {needed - exports}")
                 if abi == "arm64-v8a":
                     elf = subprocess.check_output(["readelf", "-lW", library], text=True)
                     loads = [int(line.split()[-1], 16) for line in elf.splitlines() if line.strip().startswith("LOAD ")]
                     check(loads and min(loads) >= 16384, f"{lib} needs 16 KiB page support")
-        print(f"{apk}: API 102, Java + native entry points, mahjong-helper, both ARM ABIs, scope OK")
+        print(f"{apk}: API 102, Java + native entry points, mahjong-helper, Mortal-S42, both ARM ABIs, scope OK")
 
 
 if __name__ == "__main__":

@@ -32,7 +32,7 @@ func TestNeuralReordersAndFallsBack(t *testing.T) {
 	off := practice(hand)
 	on := practiceWith(hand, nil, true)
 	if off.Neural != "" || off.Heading != "打 四筒" || on.Heading != "打 西风" ||
-		on.Metric != off.Metric || on.Neural != "神经网络 · 5 摸预计降 1.01 向听" {
+		on.Metric != off.Metric || on.Neural != "轻量模型 · 5 摸预计降 1.01 向听" {
 		t.Fatal(off, on)
 	}
 	saved := network

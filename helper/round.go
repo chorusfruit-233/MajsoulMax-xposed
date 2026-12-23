@@ -24,6 +24,9 @@ type action struct {
 	Riichi, Furiten, Ron, Tsumo       bool
 	LowScore, NoRiichi, CanNorth      bool
 	RiichiTiles                       []string
+	Scores                            []int
+	Honba, Kyotaku                    int
+	Tsumogiri, CanKan, CanAbort       bool
 	Actions                           []action
 	Snapshot                          *tableSnapshot
 }
@@ -37,6 +40,7 @@ type opponent struct {
 type round struct {
 	firstDeadline       time.Time // only set on a live analysis snapshot
 	neural              bool      // chosen per analysis, never part of a restored hand
+	history             []action  // four-player decisions since a verified start
 	recovery            *recovery
 	step                int
 	last                actionKey
@@ -129,6 +133,8 @@ func (r *round) apply(a action) {
 		*r = round{step: a.Step}
 		if !r.start(a) {
 			*r = round{status: outOfSync}
+		} else if r.players == 4 && len(a.Scores) == 4 && len(a.Doras) == 1 {
+			r.history = []action{a}
 		}
 		return
 	}
@@ -150,6 +156,14 @@ func (r *round) apply(a action) {
 		return
 	}
 	r.last, r.step = key, a.Step
+	if len(r.history) >= 256 {
+		r.history = nil
+	} else if r.history != nil {
+		if a.Name == "draw" && a.Seat != r.me {
+			a.Tile = ""
+		}
+		r.history = append(r.history, a)
+	}
 }
 
 type actionKey struct {
