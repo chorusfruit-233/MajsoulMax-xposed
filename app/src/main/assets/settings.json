@@ -33,6 +33,7 @@
   "apiUrl": "http://127.0.0.1:12121/majsoul",
   "helperSwitch": false,
   "panelSwitch": false,
+  "neuralMode": false,
   "modSwitch": true,
   "autoUpdate": false,
   "liqiVersion": "0.16.304-4.0.52"

@@ -25,50 +25,68 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private val example = "1m2m3m3m4m4p5p6p6s7s8s5z5z7z".chunked(2)
+private val neuralExample = "5m6m9m9m1p4p9p1s3z4z4z5z6z6z".chunked(2)
 private val suits = listOf("m", "p", "s")
 private val keys = suits.map { suit -> (1..9).map { "$it$suit" } } +
     listOf((1..7).map { "${it}z" }, suits.map { "0$it" })
 
 @Composable
-internal fun Practice() {
+internal fun Practice(neuralMode: Boolean) {
     val activity = LocalActivity.current ?: return
     val focus = LocalFocusManager.current
-    val scope = rememberCoroutineScope()
     var tiles by rememberSaveable { mutableStateOf(example) }
     var editing by rememberSaveable { mutableStateOf(false) }
     var typing by rememberSaveable { mutableStateOf(false) }
     var hand by rememberSaveable { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
-    var preview by remember { mutableStateOf<Advice?>(null) }
-    preview?.let { result ->
-        DisposableEffect(activity, result) {
-            val panel = FloatingPanel(preview = true) { preview = null }
-            panel.show(result)
-            panel.attach(activity)
-            val search = scope.launch(Dispatchers.Main.immediate) {
+    var preview by remember { mutableStateOf<String?>(null) }
+    preview?.let { input ->
+        val panel = remember(activity) { FloatingPanel(preview = true) { preview = null } }
+        DisposableEffect(panel) { onDispose { panel.detach() } }
+        LaunchedEffect(panel, input, neuralMode) {
+            withContext(Dispatchers.Main.immediate) {
+                busy = true
+                val result = try {
+                    withContext(Dispatchers.Default) { MahjongEngine.practice(input, neuralMode) }
+                } finally {
+                    busy = false
+                }
+                if (result.invalid) {
+                    message = result.heading + "。" + result.note
+                    preview = null
+                    return@withContext
+                }
+                panel.show(result)
+                panel.attach(activity)
                 val refined = withContext(Dispatchers.Default) {
                     MahjongEngine.refine(result, System.nanoTime() + 150_000_000L) { isActive }
                 }
-                if (refined != null && preview === result) panel.show(refined, preserveScroll = true)
-            }
-            onDispose {
-                search.cancel()
-                panel.detach()
+                if (refined != null) panel.show(refined, preserveScroll = true)
             }
         }
     }
-    Line("离线试算", "无需启动游戏或连接框架") {
-        TextButton(onClick = {
-            preview = null
-            message = ""
-            if (!typing) hand = tiles.joinToString("")
-            typing = !typing
-        }, enabled = !busy) { Text(if (typing) "切回牌面" else "输入牌谱") }
+    Line("离线试算", if (neuralMode) "神经网络 · 本机运行" else "无需启动游戏或连接框架") {
+        Row {
+            if (neuralMode) {
+                TextButton(onClick = {
+                    focus.clearFocus()
+                    message = ""
+                    tiles = neuralExample
+                    typing = false
+                    preview = tiles.joinToString("")
+                }, enabled = !busy) { Text("模型示例") }
+            }
+            TextButton(onClick = {
+                preview = null
+                message = ""
+                if (!typing) hand = tiles.joinToString("")
+                typing = !typing
+            }, enabled = !busy) { Text(if (typing) "切回牌面" else "输入牌谱") }
+        }
     }
     if (typing) {
         OutlinedTextField(hand, { hand = it.take(96); message = ""; preview = null }, label = { Text("手牌") },
@@ -92,19 +110,8 @@ internal fun Practice() {
         }, enabled = !busy) { Text(if (typing) "填入示例" else "选牌") }
         Button(onClick = {
             focus.clearFocus()
-            busy = true
-            preview = null
-            val input = if (typing) hand else tiles.joinToString("")
-            scope.launch(Dispatchers.Main.immediate) {
-                val result = withContext(Dispatchers.Default) { MahjongEngine.practice(input) }
-                busy = false
-                if (result.invalid) {
-                    message = result.heading + "。" + result.note
-                } else {
-                    message = ""
-                    preview = result
-                }
-            }
+            message = ""
+            preview = if (typing) hand else tiles.joinToString("")
         }, enabled = (!typing || hand.isNotBlank()) && !busy, modifier = Modifier.weight(1f)) {
             Text(if (busy) "正在试算…" else "试算并预览悬浮窗")
         }

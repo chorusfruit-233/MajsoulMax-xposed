@@ -36,6 +36,7 @@ type opponent struct {
 
 type round struct {
 	firstDeadline       time.Time // only set on a live analysis snapshot
+	neural              bool      // chosen per analysis, never part of a restored hand
 	recovery            *recovery
 	step                int
 	last                actionKey

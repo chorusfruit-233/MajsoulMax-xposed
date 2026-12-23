@@ -73,11 +73,15 @@ def verify(apk):
               "Unexpected legacy asset")
         check({n.split("/")[1] for n in names if n.startswith("lib/")} == ABIS, "Wrong ABI list")
         jni = "Java_" + PACKAGE.replace(".", "_")
+        model = (pathlib.Path(__file__).resolve().parents[1] / "helper/value.bin").read_bytes()
         for abi in sorted(ABIS):
             for lib, needed in [(native, {"native_init", jni + "_NativeBridge_configure"}),
                                 ("libmahjonghelper.so", {jni + "_MahjongEngine_analyze", jni + "_MahjongEngine_step"})]:
                 library = pathlib.Path(directory, lib)
-                library.write_bytes(z.read(f"lib/{abi}/{lib}"))
+                data = z.read(f"lib/{abi}/{lib}")
+                if lib == "libmahjonghelper.so":
+                    check(model and model in data, f"{abi} missing embedded neural weights")
+                library.write_bytes(data)
                 symbols = subprocess.check_output(["readelf", "--dyn-syms", "--wide", library], text=True)
                 exports = {line.split()[-1] for line in symbols.splitlines()
                            if "GLOBAL" in line and "UND" not in line and "DEFAULT" in line}

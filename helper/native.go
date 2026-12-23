@@ -14,8 +14,8 @@ import (
 // All input is copied and the caller owns the returned C string.
 //
 //export MajsoulAnalyze
-func MajsoulAnalyze(payload *C.char, size C.int, applyOnly C.int) *C.char {
-	return C.CString(string(consume(C.GoBytes(unsafe.Pointer(payload), size), applyOnly != 0)))
+func MajsoulAnalyze(payload *C.char, size C.int, applyOnly, neural C.int) *C.char {
+	return C.CString(string(consumeMode(C.GoBytes(unsafe.Pointer(payload), size), applyOnly != 0, neural != 0)))
 }
 
 //export MajsoulStep

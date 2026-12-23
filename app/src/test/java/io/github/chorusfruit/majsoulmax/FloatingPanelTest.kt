@@ -28,11 +28,11 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
-import org.robolectric.annotation.Config
+import org.robolectric.annotation.Config as RoboConfig
 import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "zh-rCN-w390dp-h840dp-xhdpi")
+@RoboConfig(sdk = [35], qualifiers = "zh-rCN-w390dp-h840dp-xhdpi")
 class FloatingPanelTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
     private val root get() = compose.activity.window.decorView as ViewGroup
@@ -121,6 +121,58 @@ class FloatingPanelTest {
         compose.runOnIdle {
             assertTrue(app.draft.settings.panelSwitch)
             assertFalse(app.draft.settings.helperSwitch)
+        }
+    }
+
+    @Test fun neuralSwitchRunsModelExampleWithoutEnablingTheGameOrHttp() {
+        assumeTrue(System.getProperty("os.name") == "Linux")
+        val app = ready()
+        compose.onNodeWithText("牌局").performClick()
+        compose.onNodeWithText("神经网络分析").performScrollTo().performClick()
+        compose.onNodeWithText("模型示例").performScrollTo().performClick()
+        waitFor { text("神经网络 · 5 摸预计降 1.01 向听") != null }
+        compose.runOnIdle {
+            assertTrue(app.draft.settings.neuralMode)
+            assertFalse(app.draft.settings.panelSwitch)
+            assertFalse(app.draft.settings.helperSwitch)
+            assertNotNull(text("打 西风"))
+        }
+        compose.onNodeWithText("神经网络分析").performScrollTo().performClick()
+        waitFor { text("神经网络 · 5 摸预计降 1.01 向听") == null }
+        compose.runOnIdle {
+            assertFalse(app.draft.settings.neuralMode)
+            assertNotNull(text("●  离线试算  ·  东家"))
+            control("关闭面板").performClick()
+        }
+    }
+
+    @Test fun liveModeSwitchReusesTheCurrentHandAndPanel() {
+        assumeTrue(System.getProperty("os.name") == "Linux")
+        val app = ready()
+        val base = app.snapshot!!.copy(config = Config(settings = Settings(modSwitch = false, panelSwitch = true)))
+        val neural = base.copy(config = base.config.copy(settings = base.config.settings.copy(neuralMode = true)))
+        val events = GameEvents(app, base)
+        val start = """{"name":"start","players":4,"self":0,"dealer":0,
+            "tiles":["1m","2m","3m","4m","5m","6m","7m","8m","2p","4p","6p","5s","6s","8s"]}"""
+        compose.runOnIdle {
+            events.onActivityResumed(compose.activity)
+            events.accept(5, start.toByteArray())
+        }
+        waitFor { text("打 八索") != null }
+        val title = compose.runOnIdle {
+            events.update(neural)
+            checkNotNull(text("●  麻将助手  ·  东一局"))
+        }
+        waitFor { text("神经网络 · 5 摸预计降 1.35 向听") != null }
+        compose.runOnIdle {
+            assertSame(title, text("●  麻将助手  ·  东一局"))
+            events.update(base)
+        }
+        waitFor { text("神经网络 · 5 摸预计降 1.35 向听") == null }
+        compose.runOnIdle {
+            assertSame(title, text("●  麻将助手  ·  东一局"))
+            assertNotNull(text("打 八索"))
+            events.update(base.copy(config = Config()))
         }
     }
 
@@ -422,7 +474,7 @@ class FloatingPanelTest {
     // during layout. Merely changing View.x/y would leave the last region.
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    @Config(sdk = [35], qualifiers = "zh-rCN-w800dp-h390dp-land-xhdpi")
+    @RoboConfig(sdk = [35], qualifiers = "zh-rCN-w800dp-h390dp-land-xhdpi")
     fun dragUpdatesLayoutAndSurfaceRegionAcrossTheGameWindow() {
         ready()
         val panel = FloatingPanel()

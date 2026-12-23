@@ -12,6 +12,8 @@ import (
 )
 
 type candidate struct {
+	predictedGain                           float64
+	predictedDraws                          int
 	path                                    string
 	openWeight                              float64
 	choice                                  declaration

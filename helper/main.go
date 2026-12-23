@@ -30,6 +30,7 @@ type advice struct {
 	Other    string `json:"other,omitempty"`
 	Note     string `json:"note,omitempty"`
 	Forecast string `json:"forecast,omitempty"`
+	Neural   string `json:"neural,omitempty"`
 	Defense  string `json:"defense,omitempty"`
 	Idle     bool   `json:"idle,omitempty"`
 	Invalid  bool   `json:"invalid,omitempty"`
@@ -41,6 +42,10 @@ type advice struct {
 func process(raw []byte) []byte { return consume(raw, false) }
 
 func consume(raw []byte, applyOnly bool) (out []byte) {
+	return consumeMode(raw, applyOnly, false)
+}
+
+func consumeMode(raw []byte, applyOnly, neural bool) (out []byte) {
 	mu.Lock()
 	defer mu.Unlock()
 	pending.reset()
@@ -65,16 +70,19 @@ func consume(raw []byte, applyOnly bool) (out []byte) {
 	}
 	var a advice
 	if event.Name == "practice" {
-		a = practiceWith(event.Hand, &pending)
+		a = practiceWith(event.Hand, &pending, neural)
 	} else {
 		deadline := time.Now().Add(8 * time.Millisecond)
-		live.update(event)
+		if event.Name != "refresh" {
+			live.update(event)
+		}
 		if applyOnly {
 			return nil
 		}
 		// Start the response clock before processing the event, including restores.
 		applied = true
 		snapshot := live.analysisCopy()
+		snapshot.neural = neural
 		snapshot.firstDeadline = deadline
 		a = snapshot.current(&pending)
 	}

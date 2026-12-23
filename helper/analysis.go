@@ -55,9 +55,9 @@ func plainHand(hand string) *model.PlayerInfo {
 	return p
 }
 
-func practice(hand string) advice { return practiceWith(hand, nil) }
+func practice(hand string) advice { return practiceWith(hand, nil, false) }
 
-func practiceWith(hand string, plan *search) advice {
+func practiceWith(hand string, plan *search, neural bool) advice {
 	bad := advice{Heading: "请检查手牌", Note: "输入 13 或 14 张牌，同一种牌最多四张。", Invalid: true}
 	hand = strings.TrimSpace(hand)
 	if len(hand) > 96 || strings.Count(hand, "#") > 1 || strings.HasSuffix(hand, "#") {
@@ -97,7 +97,7 @@ func practiceWith(hand string, plan *search) advice {
 		return bad
 	}
 	p.IsParent = true
-	r := round{p: p, players: 4, nextSeat: 1, preview: true}
+	r := round{p: p, players: 4, nextSeat: 1, preview: true, neural: neural}
 	r.setWall(nil, openingWall(r.players))
 	copy(r.red[:], reds)
 	a := r.analyzeWith(plan)
@@ -200,6 +200,9 @@ func (r *round) analyze() advice { return r.analyzeWith(nil) }
 func (r *round) analyzeWith(plan *search) advice {
 	wind := util.MahjongZH[r.p.RoundWindTile]
 	a := advice{Context: wind + string([]rune("一二三四")[r.dealer]) + "局"}
+	if r.neural {
+		a.Neural = neuralStatus(0, 0)
+	}
 	if r.players == 3 {
 		a.Context += " · 三麻"
 	}
@@ -227,6 +230,9 @@ func (r *round) analyzeWith(plan *search) advice {
 		a.Note = "拔北增加宝牌，补摸后再选切牌"
 		a.Defense = d.describe(r)
 		return a
+	}
+	if r.neural {
+		r.rankNeural(options, d)
 	}
 	a = r.describe(a, d, options)
 	if plan != nil {
@@ -269,6 +275,9 @@ func (r *round) suggestNorth(options []candidate, d danger) bool {
 
 func (r *round) describe(a advice, d danger, options []candidate) advice {
 	best := options[0]
+	if r.neural {
+		a.Neural = neuralStatus(best.predictedGain, best.predictedDraws)
+	}
 	a.Heading = shantenName(best.shanten)
 	if best.discard >= 0 {
 		prefix := "打 "

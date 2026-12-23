@@ -95,6 +95,7 @@ internal class FloatingPanel(private val preview: Boolean = false, private val o
         private val waits = label(13, Color.WHITE)
         private val other = label(12, pale)
         private val note = label(12, pale)
+        private val neural = label(12, mint)
         private val forecast = label(12, mint)
         private val defense = label(13, gold, true)
         private val scroll = ScrollView(context)
@@ -145,7 +146,7 @@ internal class FloatingPanel(private val preview: Boolean = false, private val o
             metric.background = shape(Color.rgb(34, 79, 68), 8)
             lead.addView(metric, WRAP, WRAP)
             body.addView(lead, MATCH, WRAP)
-            for (line in listOf(reason, counts, waits, note, defense, other, forecast)) {
+            for (line in listOf(reason, counts, waits, neural, note, defense, other, forecast)) {
                 line.setPadding(0, dp(6), 0, 0)
                 body.addView(line, MATCH, WRAP)
             }
@@ -185,6 +186,7 @@ internal class FloatingPanel(private val preview: Boolean = false, private val o
             counts.line(if (advice.counts.isBlank()) "" else "进张   ${advice.counts}")
             waits.setLineSpacing(dp(2).toFloat(), 1f)
             waits.line(TileArt.inline(advice.waits, dp(if ("×" in advice.waits) 33 else 27)))
+            neural.line(advice.neural)
             other.line(TileArt.inline(advice.other, dp(25)))
             note.line(TileArt.inline(advice.note, dp(25)))
             defense.line(TileArt.inline(advice.defense, dp(25)))

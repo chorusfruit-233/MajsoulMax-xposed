@@ -72,7 +72,7 @@ internal class LocalHelper(private val settings: Settings) {
 internal class GameEvents(private val app: Application, private var snapshot: Snapshot, private val modulePath: String? = null) :
     Application.ActivityLifecycleCallbacks {
     private val settings get() = snapshot.config.settings
-    private var assistant = if (settings.panelSwitch) TableAssistant(modulePath) else null
+    private var assistant = if (settings.panelSwitch) TableAssistant(modulePath, settings.neuralMode) else null
     private var helper = if (settings.helperSwitch) LocalHelper(settings) else null
     private val main = Handler(Looper.getMainLooper())
     private val local by lazy { app.getSharedPreferences("io.github.chorusfruit.majsoulmax.choices", Context.MODE_PRIVATE) }
@@ -90,11 +90,13 @@ internal class GameEvents(private val app: Application, private var snapshot: Sn
         snapshot = next
         if (before.panelSwitch != settings.panelSwitch) {
             assistant?.stop()
-            assistant = if (settings.panelSwitch) TableAssistant(modulePath).also { active ->
+            assistant = if (settings.panelSwitch) TableAssistant(modulePath, settings.neuralMode).also { active ->
                 // Do not resume an old native hand after missing game events.
                 active.enqueue("""{"name":"reset"}""".toByteArray())
                 current.get()?.takeUnless { it.isFinishing || it.isDestroyed }?.let(active::attach)
             } else null
+        } else if (before.neuralMode != settings.neuralMode) {
+            assistant?.changeMode(settings.neuralMode)
         }
         if (before.helperSwitch != settings.helperSwitch || before.apiUrl != settings.apiUrl ||
             before.sendAction != settings.sendAction || before.sendMethod != settings.sendMethod) {

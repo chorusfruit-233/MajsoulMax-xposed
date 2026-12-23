@@ -26,6 +26,7 @@ internal data class Advice(
     val note: String = "",
     val defense: String = "",
     val forecast: String = "",
+    val neural: String = "",
     val idle: Boolean = false,
     val invalid: Boolean = false,
     val ticket: Long = 0,
@@ -46,15 +47,15 @@ internal object MahjongEngine {
 
     fun warmUp() { loaded }
 
-    @JvmStatic private external fun analyze(data: ByteArray, applyOnly: Boolean): ByteArray?
+    @JvmStatic private external fun analyze(data: ByteArray, applyOnly: Boolean, neural: Boolean): ByteArray?
     @JvmStatic private external fun step(ticket: Long, micros: Int): ByteArray?
     private val search = SearchBudget(::step)
 
     /** Runs on a worker thread in both the game and the settings preview. */
-    fun read(data: ByteArray, applyOnly: Boolean = false): Advice {
+    @JvmOverloads fun read(data: ByteArray, applyOnly: Boolean = false, neural: Boolean = false): Advice {
         if (!loaded) return Advice.unavailable
         return runCatching {
-            val result = analyze(data, applyOnly)
+            val result = analyze(data, applyOnly, neural)
             if (applyOnly) Advice.waiting else json.decodeFromString<Advice>(checkNotNull(result).decodeToString())
         }.getOrElse {
             Log.w(TAG, "麻将助手分析失败 · ${it.javaClass.simpleName}")
@@ -69,7 +70,8 @@ internal object MahjongEngine {
             .getOrNull()
     }
 
-    fun practice(hand: String) = read(json.encodeToString(mapOf("name" to "practice", "hand" to hand)).toByteArray())
+    fun practice(hand: String, neural: Boolean = false) =
+        read(json.encodeToString(mapOf("name" to "practice", "hand" to hand)).toByteArray(), neural = neural)
 }
 
 /**
@@ -114,7 +116,7 @@ internal class SearchBudget(
 }
 
 /** Consume events in order. Only show the newest result, never a backlog of stale prompts. */
-internal class TableAssistant(modulePath: String? = null) {
+internal class TableAssistant(modulePath: String? = null, private var neuralMode: Boolean = false) {
     private val ui = Handler(Looper.getMainLooper())
     private val generation = AtomicLong()
     private val lifecycle = AtomicLong()
@@ -151,15 +153,24 @@ internal class TableAssistant(modulePath: String? = null) {
     }
 
     @Synchronized
+    fun changeMode(enabled: Boolean) {
+        if (neuralMode == enabled || worker.isShutdown) return
+        neuralMode = enabled
+        // Re-evaluate after all already queued actions. Never replay the last draw.
+        enqueue("""{"name":"refresh"}""".toByteArray())
+    }
+
+    @Synchronized
     fun enqueue(bytes: ByteArray) {
         if (worker.isShutdown) return
         val index = generation.incrementAndGet()
+        val neural = neuralMode
         // Queueing time counts against the budget. Stale events still
         // advance the table in order but do not start a new analysis.
         val deadline = System.nanoTime() + 80_000_000L
         fun schedule(data: ByteArray) = worker.execute {
             if (worker.isShutdown) return@execute
-            val advice = MahjongEngine.read(data, applyOnly = generation.get() != index)
+            val advice = MahjongEngine.read(data, applyOnly = generation.get() != index, neural = neural)
             if (generation.get() != index) return@execute
             ui.post {
                 if (generation.get() == index) panel.show(advice)

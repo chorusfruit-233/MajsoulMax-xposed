@@ -35,13 +35,16 @@ class ConfigTest {
         assertEquals(defaults, json.decodeFromString<Snapshot>(json.encodeToString(defaults)))
         assertFalse(defaults.config.settings.helperSwitch)
         assertFalse(defaults.config.settings.panelSwitch)
+        assertFalse(defaults.config.settings.neuralMode)
     }
 
     @Test fun floatingPanelIsIndependentOfTheLegacyHelperAndWardrobe() {
         val old = json.decodeFromString<Settings>("""{"modSwitch":false,"helperSwitch":false}""")
         assertFalse(old.panelSwitch)
+        assertFalse(old.neuralMode)
+        assertFalse(old.copy(neuralMode = true).active)
         assertFalse(old.active)
-        val panel = old.copy(panelSwitch = true, sendMethod = emptyList(), sendAction = emptyList())
+        val panel = old.copy(panelSwitch = true, neuralMode = true, sendMethod = emptyList(), sendAction = emptyList())
         assertTrue(panel.active)
         val restored = defaults.config.importData(json.encodeToString(Config(settings = panel)))
         assertEquals(panel, restored.settings)

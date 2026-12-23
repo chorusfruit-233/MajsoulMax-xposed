@@ -238,7 +238,7 @@ private fun Overview(app: MaxApp) {
             app.edit(app.draft.copy(settings = settings.copy(modSwitch = it)))
         }
         DividerLine()
-        Toggle("麻将助手悬浮窗", settings.panelSwitch, "游戏内直接分析手牌，可在「牌局」中离线试算。") {
+        Toggle("麻将助手悬浮窗", settings.panelSwitch, "在「牌局」中可切换神经网络分析或离线试算。") {
             app.edit(app.draft.copy(settings = settings.copy(panelSwitch = it)))
         }
         DividerLine()

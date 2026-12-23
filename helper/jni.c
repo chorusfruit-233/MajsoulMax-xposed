@@ -16,7 +16,7 @@ static jbyteArray response(JNIEnv *env, char *advice) {
 
 // Keep UTF-8 bytes intact. Don't pin the game heap during the search.
 JNIEXPORT jbyteArray JNICALL
-Java_io_github_chorusfruit_majsoulmax_MahjongEngine_analyze(JNIEnv *env, jclass cls, jbyteArray payload, jboolean applyOnly) {
+Java_io_github_chorusfruit_majsoulmax_MahjongEngine_analyze(JNIEnv *env, jclass cls, jbyteArray payload, jboolean applyOnly, jboolean neural) {
     jsize size = (*env)->GetArrayLength(env, payload);
     if (size <= 0 || size > 256 * 1024) return NULL;
     char *request = malloc(size);
@@ -26,7 +26,7 @@ Java_io_github_chorusfruit_majsoulmax_MahjongEngine_analyze(JNIEnv *env, jclass 
         free(request);
         return NULL;
     }
-    char *advice = MajsoulAnalyze(request, size, applyOnly);
+    char *advice = MajsoulAnalyze(request, size, applyOnly, neural);
     free(request);
     return response(env, advice);
 }

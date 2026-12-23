@@ -28,7 +28,11 @@ internal fun GamePage(app: MaxApp) {
         Caption("先显示切牌建议，再按本机速度逐摸推演，算力充足时可算至流局。新牌到来时优先处理。开关自动同步。拖动标题移动面板，轻点收起或展开。",
             Modifier.padding(bottom = 10.dp))
         DividerLine()
-        Practice()
+        Toggle("神经网络分析", s.neuralMode, "本机模型比较同向听的切牌，估计未来几摸的改善。关闭后使用传统算法。") {
+            settings(s.copy(neuralMode = it))
+        }
+        DividerLine()
+        Practice(s.neuralMode)
     }
     Caption("仅供练习。第三方辅助可能违反游戏规则，请留意账号风险。")
     Section("牌桌显示") {
