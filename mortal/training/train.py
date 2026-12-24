@@ -68,6 +68,9 @@ class Policy(nn.Module):
         self.tile = nn.Sequential(nn.Linear(48, 32), nn.ReLU(), nn.Linear(32, 1))
         self.special = nn.Sequential(nn.Linear(48 * 3, 64), nn.ReLU(), nn.Linear(64, 7))
 
+    def features(self, feats, x):
+        return feats
+
     def forward(self, x, mask):
         raw = x.index_select(1, self.keep)[:, :, TILES].transpose(1, 2)
         nb = x[:, [0, 1, C(609)]].index_select(2, self.neighbors).reshape(-1, 12, 27).transpose(1, 2)
@@ -79,7 +82,7 @@ class Policy(nn.Module):
         relative = live[:, 0] / live[:, 0].amax(1, keepdim=True).clamp_min(0.01)
         stats = torch.stack((suit, red, dora, relative, live[:, 0], live[:, 1]), dim=2)
         feats = torch.cat([raw, nb, self.flags.expand(x.shape[0], -1, -1), stats], dim=2)
-        h = self.local(feats)
+        h = self.local(self.features(feats, x))
         pool = h.amax(1)
         hidden = h + self.pool(pool).unsqueeze(1)
         tiles = self.tile(hidden).squeeze(2)
@@ -130,11 +133,50 @@ def batches(args, training, epoch):
             yield data.index_select(0, batch)
 
 
+def warm_start(policy, path):
+    """Restore this policy's parameters, including from a shipped ONNX file."""
+    if path.suffix != ".onnx":
+        policy.load_state_dict(torch.load(path, map_location="cpu", weights_only=True))
+        return
+
+    import onnx
+    import onnxruntime as ort
+
+    graph = onnx.load(path).graph
+    tensors = {v.name: torch.from_numpy(onnx.numpy_helper.to_array(v).copy()) for v in graph.initializer}
+    # torch.onnx folds transposes into unnamed MatMul constants for 3D inputs.
+    # Each such matrix in this architecture has a distinct shape.
+    state = {}
+    for name, target in policy.state_dict().items():
+        value = tensors.get("policy." + name)
+        if value is None:
+            (value,) = (
+                t.T.contiguous()
+                for key, t in tensors.items()
+                if key.startswith("onnx::MatMul") and t.ndim == 2 and t.T.shape == target.shape
+            )
+        state[name] = value
+    policy.load_state_dict(state)
+
+    # Detect incompatible preprocessing or model layouts before training.
+    session = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+    with torch.no_grad(), torch.random.fork_rng(devices=[]):
+        mask = torch.ones(1, 44, dtype=torch.bool)
+        for _ in range(8):
+            obs = torch.rand(1, 780, 34)
+            expected = session.run(None, {"obs": obs.numpy(), "mask": mask.numpy()})[0]
+            np.testing.assert_allclose(Export(policy)(obs, mask).numpy(), expected, rtol=1e-4, atol=1e-4)
+
+
 def fit(args):
     torch.manual_seed(6155)
     torch.set_num_threads(args.threads)
     policy = Policy()
-    opt = torch.optim.AdamW(policy.parameters(), lr=0.003, weight_decay=0.003)
+    if args.init:
+        if args.init.resolve() in (args.out.resolve(), args.out.with_suffix(".pt").resolve()):
+            raise ValueError("Choose a separate output path to preserve the baseline")
+        warm_start(policy, args.init)
+    opt = torch.optim.AdamW(policy.parameters(), lr=args.lr, weight_decay=0.003)
     for epoch in range(args.epochs):
         torch.set_num_threads(1 if args.stream and epoch == 0 else args.threads)
         t = time.monotonic()
@@ -199,6 +241,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("data", type=Path)
     parser.add_argument("out", type=Path)
+    parser.add_argument(
+        "--init", type=Path, help="Start a new AdamW run from an existing .onnx or .pt policy"
+    )
+    parser.add_argument("--lr", type=float, default=0.003)
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--stream", action="store_true", help="Wait for dataset.py to finish each shard")
     parser.add_argument("--shards", type=int, default=60)

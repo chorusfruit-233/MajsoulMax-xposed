@@ -11,6 +11,6 @@ https://github.com/Equim-chan/Mortal/tree/0cff2b52982be5b1163aa9a62fb01f03ce91e0
 AGPL-3.0-or-later. See mortal-agpl.txt.
 Modified to omit Python, training and arena modules and expose the state
 encoder over JNI. Corresponding source, changes and build instructions:
-https://github.com/chorusfruit-233/MajsoulMax-xposed/tree/1.0.0-test.14/mortal
+https://github.com/chorusfruit-233/MajsoulMax-xposed/tree/1.0.0-test.15/mortal
 
 ONNX Runtime 1.23.2 by Microsoft, MIT. See onnxruntime.txt.

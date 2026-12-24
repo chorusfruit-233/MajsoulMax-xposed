@@ -24,8 +24,8 @@ android {
     defaultConfig {
         minSdk = minimumApi
         targetSdk = 37
-        versionCode = 10013
-        versionName = "1.0.0-test.14"
+        versionCode = 10014
+        versionName = "1.0.0-test.15"
         ndk {
             abiFilters += architectures.keys
         }

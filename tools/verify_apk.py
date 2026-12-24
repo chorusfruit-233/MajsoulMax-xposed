@@ -58,7 +58,10 @@ def verify(apk):
         check(digest.hexdigest() == "30381bf21389e2d25d3edf48fed11bf772336ef3daeee67d1bdae7fb9dd30cb4",
               "Mortal-S42 model mismatch")
         sanma = pathlib.Path(__file__).resolve().parents[1] / "mortal/sanma.onnx"
-        check(z.read("assets/mortal/sanma.onnx") == sanma.read_bytes(), "Sanma policy mismatch")
+        policy = z.read("assets/mortal/sanma.onnx")
+        check(policy == sanma.read_bytes(), "Sanma policy mismatch")
+        check(hashlib.sha256(policy).hexdigest() == "c9b100c5d56beca8faba56cb42b8efdaa6d72ac98e93d0516a0284e81fa78f17",
+              "Expected the ten-epoch sanma policy")
 
         def resource(path):
             return z.read("META-INF/xposed/" + path).decode().strip()

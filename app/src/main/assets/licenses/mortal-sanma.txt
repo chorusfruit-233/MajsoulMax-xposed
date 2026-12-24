@@ -8,8 +8,8 @@ https://github.com/Mateces/mortal-sanma/tree/bf69bc320d6072bbeae2abfdc57bf876a5b
 Modified to omit Python, training and arena modules and expose the v5
 three-player state encoder over JNI. See mortal-agpl.txt.
 
-The sanma.onnx policy was trained for MajsoulMax-xposed by supervised
-learning on the port's Tenhou three-player test games. It is independent
+The sanma.onnx policy was trained for MajsoulMax-xposed for ten epochs
+on the port's Tenhou three-player games using supervised learning. It is independent
 of Mortal-S42. Encoding, training source, weights and build instructions
 are available under AGPL-3.0-or-later at
-https://github.com/chorusfruit-233/MajsoulMax-xposed/tree/1.0.0-test.14/mortal
+https://github.com/chorusfruit-233/MajsoulMax-xposed/tree/1.0.0-test.15/mortal
