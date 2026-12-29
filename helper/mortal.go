@@ -135,16 +135,28 @@ func (r *round) replay() []mjEvent {
 }
 
 func (r *round) mortalInput() *mortalInput {
-	if r.players != 4 && r.players != 3 || r.me < 0 || len(r.history) == 0 || r.ron || r.tsumo {
-		return nil
-	}
-	north := r.players == 3 && r.canNorth && r.p.HandTiles34[30] > 0 && r.p.LeftDrawTilesCount > 0
-	if r.p.IsRiichi && (!north || r.drawn != "4z") {
+	if r.players != 4 && r.players != 3 || r.me < 0 || len(r.history) == 0 {
 		return nil
 	}
 	last := r.history[len(r.history)-1]
 	discard := util.CountOfTiles34(r.p.HandTiles34)%3 == 2
-	if !discard && len(r.calls) == 0 && !last.CanKan {
+	winning := r.ron || r.tsumo
+	// Both encoders share one action for ron and tsumo. The client
+	// selects S42 or the opt-in sanma win model for these requests.
+	if winning && (r.ron == r.tsumo || r.tsumo != discard) {
+		return nil
+	}
+	if r.ron && (r.furiten || last.Seat == r.me || last.Name != "discard" && last.Name != "kan") {
+		return nil
+	}
+	if r.tsumo && last.Name != "start" && (last.Name != "draw" || last.Seat != r.me) {
+		return nil
+	}
+	north := r.players == 3 && r.canNorth && r.p.HandTiles34[30] > 0 && r.p.LeftDrawTilesCount > 0
+	if r.p.IsRiichi && !winning && (!north || r.drawn != "4z") {
+		return nil
+	}
+	if !discard && !r.ron && len(r.calls) == 0 && !last.CanKan {
 		return nil
 	}
 	events := r.replay()
@@ -164,11 +176,20 @@ func (r *round) mortalInput() *mortalInput {
 	m := &mortalInput{Replay: string(raw), Players: r.players, Labels: make([]string, actions)}
 	// Intersect libriichi's legal mask with the game's operation list. Do
 	// not turn an action index into a button or a command to the client.
+	if r.ron {
+		m.Labels[actions-3] = "荣和"
+	} else if r.tsumo {
+		m.Labels[actions-3] = "自摸"
+	}
 	if discard {
+		drawn, drawnRed := tile(r.drawn)
 		for i := range 37 {
 			t, red := i, i >= 34
 			if red {
 				t = (i-34)*9 + 4
+			}
+			if r.p.IsRiichi && (t != drawn || red != drawnRed) {
+				continue
 			}
 			if r.p.HandTiles34[t] == 0 || r.forbidden[t] || red && r.red[t/9] == 0 || !red && r.onlyRed(t) {
 				continue

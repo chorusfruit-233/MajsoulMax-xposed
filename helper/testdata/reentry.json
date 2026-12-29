@@ -1,0 +1,14 @@
+[
+  {"name": "reset"},
+  {"actions": [{"dealer": 0, "doras": ["4s"], "honba": 0, "kyotaku": 0, "left": 69, "lowScore": true, "name": "start", "players": 4, "scores": [20000, 999, 25000, 35000], "self": 1, "step": 1, "tiles": ["1m", "2m", "3m", "4p", "5p", "6p", "6s", "7s", "8s", "5z", "5z", "3m", "4m"], "wind": 0}, {"doras": [], "name": "discard", "riichi": false, "seat": 0, "step": 2, "tile": "9p", "tsumogiri": false}, {"doras": [], "left": 68, "name": "draw", "noRiichi": true, "seat": 1, "self": 1, "step": 3, "tile": "7z"}], "name": "restore", "step": 4},
+  {"doras": [], "name": "discard", "riichi": false, "seat": 1, "tile": "7z", "tsumogiri": true},
+  {"name": "recovering"},
+  {"actions": [{"doras": [], "left": 67, "name": "draw", "seat": 2, "step": 5}, {"doras": [], "name": "discard", "riichi": false, "seat": 2, "step": 6, "tile": "1z", "tsumogiri": false}], "name": "restore", "since": 5, "step": 7},
+  {"name": "recovering"},
+  {"name": "resume", "since": 7, "step": 7},
+  {"doras": [], "left": 66, "name": "draw", "seat": 3, "step": 7},
+  {"doras": [], "name": "discard", "riichi": false, "seat": 3, "tile": "2z", "tsumogiri": false},
+  {"doras": [], "left": 65, "name": "draw", "seat": 0},
+  {"doras": [], "name": "discard", "riichi": false, "seat": 0, "tile": "3z", "tsumogiri": false},
+  {"doras": [], "left": 64, "name": "draw", "seat": 1, "step": 11, "tile": "6z"}
+]

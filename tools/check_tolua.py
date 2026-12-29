@@ -111,6 +111,9 @@ def main():
         (work / "desc.json").write_text(json.dumps(model))
         subprocess.run([os.environ.get("LUA", "lua5.1"), SRC / "test/lua/protobuf.lua", SRC / "main/lua"],
                        cwd=work, check=True)
+        trace = json.loads((work / "panel-reentry.json").read_text())
+        if trace != json.loads((ROOT / "helper/testdata/reentry.json").read_text()):
+            raise ValueError("ToLua emitted a different feed from the Go reconnect regression test")
 
 
 if __name__ == "__main__":

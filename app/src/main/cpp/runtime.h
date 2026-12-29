@@ -1,9 +1,6 @@
 #pragma once
 
-#include <cstddef>
-
-struct lua_State;
-using Callback = int (*)(lua_State*);
+#include "port.h"
 
 // Resolve the ToLua LuaJIT 5.1 ABI as a unit. A missing operation disables the adapter.
 struct Runtime {
@@ -23,7 +20,6 @@ struct Runtime {
     int (*pcall)(lua_State*, int, int, int);
     int (*loadbuffer)(lua_State*, const char*, size_t, const char*);
 
-    char generationKey; // A second, distinct Lua registry key for this runtime.
     bool resolve(void* handle);
-    bool visit(lua_State* state, const char* config, size_t length, Callback emit, int generation = 1);
+    bool visit(lua_State* state, const char* config, size_t length, Callback emit, int generation = 1, int epoch = 1);
 };

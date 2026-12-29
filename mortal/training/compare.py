@@ -6,6 +6,8 @@ from pathlib import Path
 
 import numpy as np
 
+DEFENSE = ("threat_hands", "deal_to_riichi", "win_points", "deal_points")
+
 
 def load(path):
     table = np.genfromtxt(path, names=True, dtype=np.int64, delimiter=",", ndmin=1)
@@ -21,6 +23,19 @@ def load(path):
         raise ValueError("Invalid rank or hand count")
     if np.any(table["wins"] + table["deal_ins"] > table["hands"]):
         raise ValueError("Too many outcomes for hand count")
+    if "tsumo" in table.dtype.names and (
+        np.any(table["tsumo"] < 0) or np.any(table["tsumo"] > table["wins"])
+    ):
+        raise ValueError("Invalid self-draw wins")
+    if set(DEFENSE).intersection(table.dtype.names):
+        if not set(DEFENSE).issubset(table.dtype.names):
+            raise ValueError("Missing defensive counters")
+        if (
+            any(np.any(table[k] < 0) for k in DEFENSE)
+            or np.any(table["threat_hands"] > table["hands"])
+            or np.any(table["deal_to_riichi"] > np.minimum(table["threat_hands"], table["deal_ins"]))
+        ):
+            raise ValueError("Invalid defensive counters")
     return groups
 
 
@@ -39,12 +54,19 @@ def totals(games):
         "riichi": games["riichi"],
         "north": games["north"],
     }
+    if "pon" in games.dtype.names and "tsumo" in games.dtype.names:
+        metrics.update(pon=games["pon"], tsumo=games["tsumo"])
+    if set(DEFENSE).issubset(games.dtype.names):
+        metrics.update({k: games[k] for k in DEFENSE})
+    for name in ("heavy", "big_wins"):
+        if name in games.dtype.names:
+            metrics[name] = games[name]
     return {k: v.sum(axis=1) for k, v in metrics.items()}
 
 
 def measures(t):
     games, hands = t["games"], t["hands"]
-    return {
+    result = {
         "first_pct": 100 * t["first"] / games,
         "last_pct": 100 * t["last"] / games,
         "mean_rank": t["rank"] / games,
@@ -54,6 +76,21 @@ def measures(t):
         "riichi_pct": 100 * t["riichi"] / hands,
         "north_per_hand": t["north"] / hands,
     }
+    if "pon" in t and "tsumo" in t:
+        result["pon_per_100_hands"] = 100 * t["pon"] / hands
+        result["tsumo_pct"] = 100 * t["tsumo"] / hands
+        result["ron_pct"] = 100 * (t["wins"] - t["tsumo"]) / hands
+    if "heavy" in t:
+        result["heavy_pct"] = 100 * t["heavy"] / hands
+    if "big_wins" in t:
+        result["big_win_pct"] = 100 * t["big_wins"] / hands
+    if "threat_hands" in t:
+        # Use the same denominator as overall deal-in rate. Conditional
+        # rates are descriptive and reported with both raw counts.
+        result["deal_to_riichi_pct"] = 100 * t["deal_to_riichi"] / hands
+        result["win_points_per_hand"] = t["win_points"] / hands
+        result["deal_points_per_hand"] = t["deal_points"] / hands
+    return result
 
 
 def compare(control, candidate, samples=10000, paired_challengers=False):
@@ -69,6 +106,11 @@ def compare(control, candidate, samples=10000, paired_challengers=False):
 
     n = len(control)
     per_seed = [totals(g) for g in (control, candidate)]
+    # Only compare the extra event counters when both arms recorded them.
+    for key in ("pon", "tsumo", *DEFENSE, "heavy", "big_wins"):
+        if any(key not in arm for arm in per_seed):
+            for arm in per_seed:
+                arm.pop(key, None)
     counts = [{k: int(v.sum()) for k, v in t.items()} for t in per_seed]
     old, new = map(measures, counts)
     # Sampling individual hands or seats would ignore the shared wall and

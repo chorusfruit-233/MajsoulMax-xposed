@@ -124,6 +124,30 @@ class FloatingPanelTest {
         }
     }
 
+    @Test fun winAdviceAndGameOfferRemainDistinctWhenCollapsed() {
+        val app = ready()
+        compose.onNodeWithText("牌局").performClick()
+        compose.onNodeWithText("三麻和牌判断（实验）").assertDoesNotExist()
+        compose.onNodeWithText("神经网络分析").performScrollTo().performClick()
+        compose.onNodeWithText("三麻和牌判断（实验）").performScrollTo().performClick()
+        val panel = FloatingPanel(preview = true)
+        val input = MortalInput("{}", List(46) { if (it == 43) "荣和" else "" }, List(37) { false })
+        compose.runOnIdle {
+            assertTrue(app.draft.settings.sanmaWins)
+            panel.show(Advice("可荣和", mortal = input))
+            panel.attach(compose.activity)
+            panel.showMortal("跳过荣和")
+            assertNotNull(text("Mortal-S42 · 跳过荣和"))
+            assertNotNull(text("可荣和"))
+            control("收起面板").performClick()
+            assertNotNull(text("●  跳过荣和"))
+            panel.show(Advice("可自摸"))
+            assertNull(text("●  跳过荣和"))
+            assertNotNull(text("●  可自摸"))
+            panel.detach()
+        }
+    }
+
     @Test fun sanmaPreviewUsesDedicatedModel() {
         assumeTrue(System.getProperty("os.name") == "Linux")
         ready()
@@ -360,6 +384,41 @@ class FloatingPanelTest {
         compose.runOnIdle { assistant.stop() }
     }
 
+    @Test fun repeatedDisconnectsResumeTheSamePanelWithoutAnotherDeal() {
+        assumeTrue(System.getProperty("os.name") == "Linux")
+        ready()
+        val assistant = TableAssistant()
+        fun send(row: String) = assistant.enqueue(row.toByteArray())
+        compose.runOnIdle {
+            assistant.attach(compose.activity)
+            send("""{"name":"start","self":1,"players":4,"dealer":0,"step":10,"left":69,
+                "tiles":["1m","2m","3m","4p","5p","6p","6s","7s","8s","5z","5z","3m","4m"]}""")
+            send("""{"name":"discard","seat":0,"tile":"9p"}""")
+            send("""{"name":"recovering"}""")
+        }
+        waitFor { text("●  等待重新同步") != null }
+        compose.runOnIdle {
+            send("""{"name":"restore","step":13,"actions":[{"name":"draw","seat":1,"step":12,"tile":"7z","left":68}]}""")
+        }
+        waitFor { text("打 红中") != null }
+        repeat(2) {
+            compose.runOnIdle { send("""{"name":"recovering"}""") }
+            waitFor { text("●  等待重新同步") != null }
+            compose.runOnIdle { send("""{"name":"resume","since":13,"step":13}""") }
+            waitFor { text("打 红中") != null }
+        }
+        compose.runOnIdle {
+            send("""{"name":"recovering"}""")
+            send("""{"name":"restore","actions":[{"name":"discard","seat":1,"tile":"7z"},
+                {"name":"draw","seat":2,"left":67}]}""")
+        }
+        waitFor { text("打 红中") == null && text("●  麻将助手  ·  东一局") != null }
+        compose.runOnIdle {
+            assertNull(text("●  等待重新同步"))
+            assistant.stop()
+        }
+    }
+
     @Test fun sanmaNorthAndLateReplacementAfterReconnect() {
         assumeTrue(System.getProperty("os.name") == "Linux")
         ready()
@@ -445,9 +504,49 @@ class FloatingPanelTest {
         }
         waitFor { applied.last() == cold && text("●  等待开局") == null }
         compose.runOnIdle {
-            prefs.unregisterOnSharedPreferenceChangeListener(listener)
-            app.unregisterActivityLifecycleCallbacks(events)
+            listener.stop()
+            events.retire()
+            send(on)
         }
+        listener.awaitStop()
+        events.awaitStop()
+        compose.runOnIdle {
+            assertNull(text("●  等待开局"))
+        }
+    }
+
+    @Test fun moduleReplacementReattachesOnceAndReusesTheLiveHand() {
+        assumeTrue(System.getProperty("os.name") == "Linux")
+        val app = ready()
+        val snapshot = app.snapshot!!.copy(config = Config(settings = Settings(modSwitch = false, panelSwitch = true)))
+        var live = GameEvents(app, snapshot)
+        compose.runOnIdle {
+            live.onActivityResumed(compose.activity)
+            live.accept(5, """{"name":"start","self":0,"players":4,"dealer":0,
+                "tiles":["1m","2m","3m","4p","5p","6p","6s","7s","8s","5z","5z","3m","4m","7z"]}""".toByteArray())
+        }
+        repeat(3) {
+            waitFor { text("打 红中") != null }
+            val state = hashMapOf<String, Any>()
+            val old = live
+            compose.runOnIdle {
+                assertEquals(1, root.descendants.count { it.contentDescription == "关闭面板" })
+                old.save(state)
+                old.retire()
+                assertNull(text("打 红中"))
+                old.onActivityResumed(compose.activity)
+                old.accept(5, """{"name":"reset"}""".toByteArray())
+                assertNull(text("●  等待开局"))
+            }
+            old.awaitStop()
+            compose.runOnIdle {
+                live = GameEvents(app, snapshot)
+                live.restore(state)
+            }
+        }
+        waitFor { text("打 红中") != null }
+        compose.runOnIdle { live.retire() }
+        live.awaitStop()
     }
 
     @Test fun panelOnlyReceivesPrivateEventsAndFollowsTheForegroundWindow() {

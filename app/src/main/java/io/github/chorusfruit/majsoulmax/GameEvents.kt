@@ -43,6 +43,12 @@ internal class LocalHelper(private val settings: Settings) {
         }
     }
 
+    val stopped get() = queue.isTerminated
+
+    fun awaitStop() {
+        check(queue.awaitTermination(5, TimeUnit.SECONDS))
+    }
+
     fun stop() {
         queue.shutdownNow()
     }
@@ -72,15 +78,61 @@ internal class LocalHelper(private val settings: Settings) {
 internal class GameEvents(private val app: Application, private var snapshot: Snapshot, private val modulePath: String? = null) :
     Application.ActivityLifecycleCallbacks {
     private val settings get() = snapshot.config.settings
-    private var assistant = if (settings.panelSwitch) TableAssistant(modulePath, settings.neuralMode) else null
+    private var assistant = if (settings.panelSwitch) TableAssistant(modulePath, settings.neuralMode, settings.sanmaWins) else null
     private var helper = if (settings.helperSwitch) LocalHelper(settings) else null
     private val main = Handler(Looper.getMainLooper())
     private val local by lazy { app.getSharedPreferences("io.github.chorusfruit.majsoulmax.choices", Context.MODE_PRIVATE) }
     private var current = WeakReference<Activity>(null)
+    private var record: AlertDialog? = null
+    private var retired = false
+    // A feature may have been toggled off immediately before an APK upgrade.
+    private val closingPanels = mutableListOf<TableAssistant>()
+    private val closingHelpers = mutableListOf<LocalHelper>()
 
     init {
         // Also track the foreground activity while features are disabled.
         app.registerActivityLifecycleCallbacks(this)
+    }
+
+    // Only Android/host objects leave this generation. No view, listener,
+    // coroutine, model or module-defined value is handed to the next loader.
+    fun save(state: MutableMap<String, Any>) {
+        state["app"] = app
+        current.get()?.let { state["activity"] = it }
+        assistant?.let { state["panel"] = it.panel.savePosition() }
+    }
+
+    fun restore(state: Map<*, *>) {
+        val position = state["panel"] as? Bundle
+        assistant?.let { active ->
+            if (position != null) active.panel.restorePosition(position)
+            if (position?.getBoolean("closed") == true) {
+                active.stop()
+            } else {
+                val action = if (position != null) "refresh" else "reset"
+                active.enqueue("""{"name":"$action"}""".toByteArray())
+            }
+        }
+        (state["activity"] as? Activity)?.takeUnless { it.isDestroyed || it.isFinishing }?.let(::onActivityResumed)
+    }
+
+    fun retire() {
+        retired = true
+        app.unregisterActivityLifecycleCallbacks(this)
+        main.removeCallbacksAndMessages(null)
+        record?.dismiss()
+        record = null
+        current.clear()
+        assistant?.stop(drain = true)
+        helper?.stop()
+    }
+
+    fun awaitStop() {
+        assistant?.awaitStop()
+        helper?.awaitStop()
+        closingPanels.forEach { it.awaitStop() }
+        closingHelpers.forEach { it.awaitStop() }
+        Mortal.release()
     }
 
     // Called on the main thread. Leave the existing assistant, scroll
@@ -89,18 +141,20 @@ internal class GameEvents(private val app: Application, private var snapshot: Sn
         val before = settings
         snapshot = next
         if (before.panelSwitch != settings.panelSwitch) {
-            assistant?.stop()
-            assistant = if (settings.panelSwitch) TableAssistant(modulePath, settings.neuralMode).also { active ->
+            closingPanels.removeAll { it.stopped }
+            assistant?.let { it.stop(); closingPanels.add(it) }
+            assistant = if (settings.panelSwitch) TableAssistant(modulePath, settings.neuralMode, settings.sanmaWins).also { active ->
                 // Do not resume an old native hand after missing game events.
                 active.enqueue("""{"name":"reset"}""".toByteArray())
                 current.get()?.takeUnless { it.isFinishing || it.isDestroyed }?.let(active::attach)
             } else null
-        } else if (before.neuralMode != settings.neuralMode) {
-            assistant?.changeMode(settings.neuralMode)
+        } else if (before.neuralMode != settings.neuralMode || before.sanmaWins != settings.sanmaWins) {
+            assistant?.changeMode(settings.neuralMode, settings.sanmaWins)
         }
         if (before.helperSwitch != settings.helperSwitch || before.apiUrl != settings.apiUrl ||
             before.sendAction != settings.sendAction || before.sendMethod != settings.sendMethod) {
-            helper?.stop()
+            closingHelpers.removeAll { it.stopped }
+            helper?.let { it.stop(); closingHelpers.add(it) }
             helper = if (settings.helperSwitch) LocalHelper(settings) else null
         }
     }
@@ -114,6 +168,7 @@ internal class GameEvents(private val app: Application, private var snapshot: Sn
     }
 
     fun accept(kind: Int, data: ByteArray) {
+        if (retired) return
         when (kind) {
             1 -> helper?.enqueue(data)
             2 -> if (settings.modSwitch && settings.rememberChoices && data.size <= MAX_CONFIG_BYTES) {
@@ -144,17 +199,19 @@ internal class GameEvents(private val app: Application, private var snapshot: Sn
     private fun showRecord(text: String) {
         val activity = current.get() ?: return
         if (activity.isDestroyed || activity.isFinishing) return
-        AlertDialog.Builder(activity)
+        record?.dismiss()
+        record = AlertDialog.Builder(activity)
             .setTitle("牌谱视角 · 仅本机")
             .setMessage(text)
             .setNegativeButton("关闭", null)
             .setPositiveButton("复制") { _, _ ->
                 activity.getSystemService(ClipboardManager::class.java)
                     .setPrimaryClip(ClipData.newPlainText("牌谱", text))
-            }.show()
+            }.show().apply { setOnDismissListener { if (record === it) record = null } }
     }
 
     override fun onActivityResumed(activity: Activity) {
+        if (retired) return
         current = WeakReference(activity)
         assistant?.attach(activity)
     }

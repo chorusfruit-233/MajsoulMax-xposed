@@ -511,4 +511,102 @@ test("a full replay preserves numbered callbacks that raced ahead", function()
     assert(next.name=="restore" and #next.actions==1 and next.actions[1].step==22)
 end)
 
+test("a code upgrade preserves the seat, pending replay and cached parsers exactly once", function()
+    local state, s = {}, fixture()
+    s.config.settings = {panelSwitch=true}
+    local pb = {}
+    for _, name in ipairs({"ResLogin","ResAuthGame","ResSyncGame","ActionNewRound","ActionDealTile"}) do
+        local cls = {}
+        pb[name] = setmetatable(cls, {type=cls,__call=function() end,
+            ParseFromString=function() return 1,nil,3 end})
+    end
+    package.loaded.lq_upgrade_pb = pb
+    local function install()
+        local data, emit = sink()
+        local fresh = dofile(dir.."adapter.lua")
+        fresh(s,emit,json,M,appearance,events,dofile(dir.."panel.lua"),state)()
+        return data[5]
+    end
+    local data = install()
+    local function parse(name) return getmetatable(pb[name]).ParseFromString end
+    local draw = parse("ActionDealTile")
+    parse("ResLogin")({account_id=12345})
+    parse("ResAuthGame")({seat_list={2,12345,3}})
+    parse("ActionNewRound")({ju=1,tiles={"4z"}})
+    parse("ResSyncGame")({step=24,game_restore={actions={
+        {name="ActionNewRound",step=22,data="opaque"},
+        {name="ActionDealTile",step=23,data="opaque"}}}})
+    parse("ActionNewRound")({ju=1,tiles={"4z"}})
+    for i=1,6 do
+        local old, count = data, #data
+        data = install()
+        assert(draw == parse("ActionDealTile"))
+        local x,y,z = draw({seat=1,tile="5p"})
+        assert(x==1 and not y and z==3 and #old==count and #data==1)
+        local row = json.decode(data[1])
+        if i==1 then
+            assert(row.name=="restore" and row.actions[2].step==23)
+            assert(row.actions[1].self==1 and row.actions[1].players==3)
+        else
+            assert(row.name=="draw" and row.seat==1 and row.tile=="5p")
+        end
+    end
+    package.loaded.lq_upgrade_pb = nil
+end)
+
+test("same UUID survives incomplete authentication and other tables always reset", function()
+    local data,emit = sink()
+    local routes = panel(M,emit,json)
+    local function latest() return json.decode(data[5][#data[5]]) end
+    local function request(key)
+        routes.ReqAuthGame({account_id=5731,game_uuid=key,token="private"})
+    end
+    request("private-one")
+    routes.ResAuthGame({seat_list={8,5731,43}})
+    routes.ActionPrototype({name="ActionNewRound", step=0})
+    routes.ActionNewRound({ju=1,tiles={"4z"}})
+    assert(latest().numbered and latest().self==1)
+    routes.ResLogin({account_id=0})
+    routes.NotifyRoomGameStart({game_uuid="private-one"})
+    assert(latest().name=="start")
+    for i=1,5 do
+        request("private-one")
+        routes.ResAuthGame({})
+        assert(latest().name=="recovering")
+        routes.ReqSyncGame({step=1})
+        routes.ResSyncGame({step=1})
+        assert(latest().name=="resume")
+    end
+    routes.ReqSyncGame({step=5})
+    assert(latest().name=="recovering" and latest().since==5)
+    routes.ResSyncGame({step=5})
+    assert(latest().name=="resume")
+    request("private-two")
+    routes.ResAuthGame({is_game_start=true,seat_list={8,5731,43}})
+    assert(latest().name=="sync")
+    assert(not table.concat(data[5]):find("private") and not table.concat(data[5]):find("5731"))
+end)
+
+test("mixed nested and deferred replays consume each public action once", function()
+    local data, emit = sink()
+    local function read(name, bytes)
+        if bytes=="already-typed" then return {seat=1,tile="9p",left_tile_count=68} end
+    end
+    local routes=panel(M,emit,json,nil,nil,read)
+    routes.ResEnterGame({step=4,game_restore={actions={
+        {name="ActionNewRound",step=1,data="opaque"},
+        {name="ActionDiscardTile",step=2,data="opaque"},
+        {name="ActionDealTile",step=3,data="already-typed"}}}})
+    routes.ActionNewRound({ju=0,tiles={"1m"}})
+    routes.ActionDiscardTile({seat=0,tile="7s"})
+    local batch=json.decode(data[5][#data[5]])
+    assert(batch.name=="restore" and #batch.actions==3)
+    local count=#data[5]
+    routes.ActionDealTile({seat=1,tile="9p",left_tile_count=68})
+    assert(#data[5]==count)
+    routes.ActionPrototype({name="ActionDiscardTile",step=4})
+    routes.ActionDiscardTile({seat=1,tile="9p"})
+    assert(#data[5]==count+1 and json.decode(data[5][count+1]).step==4)
+end)
+
 print("1.."..n)

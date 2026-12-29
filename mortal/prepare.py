@@ -114,6 +114,9 @@ def build(out, ndk, libraries, models):
     dest = models / "mortal"
     dest.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(out / "assets/mortal/s42.onnx", dest / "s42.onnx")
+    # A single joint policy handles both discards and optional win offers.
+    # Gradle can reuse this output directory across upgrades from test.18.
+    (dest / "sanma-win.onnx").unlink(missing_ok=True)
     shutil.copyfile(ROOT / "sanma.onnx", dest / "sanma.onnx")
 
 

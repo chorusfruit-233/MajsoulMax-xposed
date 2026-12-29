@@ -72,6 +72,12 @@ class Policy(nn.Module):
         return feats
 
     def forward(self, x, mask):
+        feats, called = self.prepare_tiles(x)
+        return self.score_tiles(feats, called, mask)
+
+    def prepare_tiles(self, x):
+        # Depends on observations and constant buffers only. The joint
+        # trainer can cache this transformation across epochs.
         raw = x.index_select(1, self.keep)[:, :, TILES].transpose(1, 2)
         nb = x[:, [0, 1, C(609)]].index_select(2, self.neighbors).reshape(-1, 12, 27).transpose(1, 2)
         counts = x[:, :4].sum(1)
@@ -82,11 +88,14 @@ class Policy(nn.Module):
         relative = live[:, 0] / live[:, 0].amax(1, keepdim=True).clamp_min(0.01)
         stats = torch.stack((suit, red, dora, relative, live[:, 0], live[:, 1]), dim=2)
         feats = torch.cat([raw, nb, self.flags.expand(x.shape[0], -1, -1), stats], dim=2)
-        h = self.local(self.features(feats, x))
+        return self.features(feats, x), x[:, C(639), TILES]
+
+    def score_tiles(self, feats, called_tiles, mask):
+        h = self.local(feats)
         pool = h.amax(1)
         hidden = h + self.pool(pool).unsqueeze(1)
         tiles = self.tile(hidden).squeeze(2)
-        called = (h * x[:, C(639), TILES].unsqueeze(-1)).sum(1)
+        called = (h * called_tiles.unsqueeze(-1)).sum(1)
         actions = self.special(torch.cat((pool, called, h[:, 23]), dim=1))
         # Red fives share their regular tile's logit. Prefer the plain copy
         # only when both are legal, e.g. outside a restricted riichi discard.
@@ -103,9 +112,22 @@ class Export(nn.Module):
 
     def forward(self, obs, mask):
         required = obs[:, 659:727].reshape(1, 2, 34, 34)
-        live = (required * (1 - obs[:, 609:610]).unsqueeze(1)).sum(-1) * (12 / 255)
+        weighted = required * (1 - obs[:, 609:610]).unsqueeze(1)
+        if getattr(self.policy, "stable_live_sum", False):
+            # Match reduction order across PyTorch and ONNX around 8-bit
+            # rounding boundaries. Legal v5 inputs are exact quarter counts.
+            total = weighted[..., :32]
+            for half in (16, 8, 4, 2, 1):
+                total = total[..., :half] + total[..., half:]
+            copies = total[..., 0] + (weighted[..., 32] + weighted[..., 33])
+        else:
+            copies = weighted.sum(-1)
+        live = copies * (12 / 255)
         packed = torch.cat([obs[:, CHANNELS], live], dim=1)
-        return self.policy((packed * 255).round().clamp(0, 255) / 255, mask)
+        inputs = (packed * 255).round().clamp(0, 255) / 255
+        if getattr(self.policy, "uses_kan_flag", False):
+            return self.policy(inputs, mask, obs[:, 638, :1])
+        return self.policy(inputs, mask)
 
 
 def rows(path, indices):
@@ -215,13 +237,17 @@ def fit(args):
                     flush=True,
                 )
         torch.save(policy.state_dict(), args.out.with_suffix(".pt"))
+    export_onnx(policy, args.out)
+
+
+def export_onnx(policy, path):
     obs = torch.zeros(1, 780, 34)
     legal = torch.ones(1, 44, dtype=torch.bool)
     net = Export(policy.eval())
     torch.onnx.export(
         net,
         (obs, legal),
-        args.out,
+        path,
         input_names=["obs", "mask"],
         output_names=["scores"],
         opset_version=17,
@@ -229,7 +255,7 @@ def fit(args):
     )
     import onnxruntime as ort
 
-    session = ort.InferenceSession(str(args.out), providers=["CPUExecutionProvider"])
+    session = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
     for _ in range(30):
         obs.uniform_()
         mask = torch.rand_like(legal.float()) > 0.5

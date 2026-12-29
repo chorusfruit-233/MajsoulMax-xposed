@@ -51,6 +51,7 @@ data class Settings(
     val helperSwitch: Boolean = false,
     val panelSwitch: Boolean = false,
     val neuralMode: Boolean = false,
+    val sanmaWins: Boolean = false,
     val autoUpdate: Boolean = false,
     val apiUrl: String = "http://127.0.0.1:12121/majsoul",
     val sendMethod: List<String> = methods.keys.toList(),

@@ -60,8 +60,10 @@ def verify(apk):
         sanma = pathlib.Path(__file__).resolve().parents[1] / "mortal/sanma.onnx"
         policy = z.read("assets/mortal/sanma.onnx")
         check(policy == sanma.read_bytes(), "Sanma policy mismatch")
-        check(hashlib.sha256(policy).hexdigest() == "c9b100c5d56beca8faba56cb42b8efdaa6d72ac98e93d0516a0284e81fa78f17",
-              "Expected the ten-epoch sanma policy")
+        check(hashlib.sha256(policy).hexdigest() == "d47518368bec366712071cafb0f672da5311e184164525442f492b537ed47129",
+              "Expected the selected joint sanma policy")
+        check({n for n in names if n.startswith("assets/mortal/") and n.endswith(".onnx")} ==
+              {"assets/mortal/s42.onnx", "assets/mortal/sanma.onnx"}, "Stale policy in the APK")
 
         def resource(path):
             return z.read("META-INF/xposed/" + path).decode().strip()
@@ -74,13 +76,13 @@ def verify(apk):
         props = dict(line.split("=", 1) for line in resource("module.prop").splitlines())
         check(props.get("minApiVersion") == props.get("targetApiVersion") == "102", "Wrong API")
         check(props.get("staticScope") == "true", "Scope is not fixed")
+        check(props.get("autoHotReload") == "true", "Code hot reload is disabled")
         classes = set()
         for name in names:
             if name.startswith("classes") and name.endswith(".dex"):
                 classes.update(dex_classes(z.read(name)))
         for name in [entry, PACKAGE + ".NativeBridge", PACKAGE + ".MainActivity",
                      PACKAGE + ".MahjongEngine", PACKAGE + ".FloatingPanel", PACKAGE + ".Mortal",
-                     "ai.onnxruntime.OrtSession",
                      "io.github.libxposed.service.XposedProvider"]:
             check("L" + name.replace(".", "/") + ";" in classes, f"Class missing: {name}")
         check(not any(c.startswith("Lio/github/libxposed/api/") for c in classes),
@@ -91,12 +93,16 @@ def verify(apk):
         jni = "Java_" + PACKAGE.replace(".", "_")
         model = (pathlib.Path(__file__).resolve().parents[1] / "helper/value.bin").read_bytes()
         for abi in sorted(ABIS):
-            for lib, needed in [(native, {"native_init", jni + "_NativeBridge_configure"}),
+            for lib, needed in [(native, {"native_init", jni + "_NativeBridge_bootstrap"}),
+                                ("libmaxruntime.so", {jni + "_NativeBridge_" + name for name in
+                                                      ("configure", "connect", "disconnect", "abort")} |
+                                 {jni + "_MahjongEngine_rebind"}),
                                 ("libmortal_encoder.so", {jni + "_Mortal_encode"}),
                                 ("libsanma_encoder.so", {jni + "_Mortal_encodeSanma"}),
                                 ("libonnxruntime.so", {"OrtGetApiBase"}),
-                                ("libonnxruntime4j_jni.so", set()),
-                                ("libmahjonghelper.so", {jni + "_MahjongEngine_analyze", jni + "_MahjongEngine_step"})]:
+                                ("libmaxpolicy.so", {jni + "_Mortal_" + name for name in
+                                                     ("openPolicy", "scores", "closePolicy")}),
+                                ("libmahjonghelper.so", {jni + "_MahjongEngine_analyze", jni + "_MahjongEngine_step", jni + "_MahjongEngine_bindings"})]:
                 library = pathlib.Path(directory, lib)
                 data = z.read(f"lib/{abi}/{lib}")
                 if lib == "libmahjonghelper.so":
@@ -106,6 +112,9 @@ def verify(apk):
                 exports = {line.split()[7].split("@")[0] for line in symbols.splitlines()
                            if "GLOBAL" in line and "UND" not in line and "DEFAULT" in line}
                 check(needed <= exports, f"{abi}/{lib} missing {needed - exports}")
+                if lib in (native, "libmahjonghelper.so"):
+                    flags = subprocess.check_output(["readelf", "-dW", library], text=True)
+                    check("NODELETE" in flags, f"{abi}/{lib} missing process-lifetime protection")
                 if abi == "arm64-v8a":
                     elf = subprocess.check_output(["readelf", "-lW", library], text=True)
                     loads = [int(line.split()[-1], 16) for line in elf.splitlines() if line.strip().startswith("LOAD ")]

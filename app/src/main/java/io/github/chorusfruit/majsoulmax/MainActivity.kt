@@ -29,6 +29,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.libxposed.service.HookedTarget
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -216,7 +217,11 @@ private fun Overview(app: MaxApp) {
         !framework.synced -> "配置尚未同步" to "请检查框架是否支持远程偏好设置。"
         active == 0 -> "选择客户端" to "请在模块作用域中勾选已安装的雀魂客户端。"
         !settings.active -> "功能已关闭" to "可单独启用装扮、悬浮面板或外接助手。"
-        framework.running.any { it in clients && it in framework.scope } ->
+        framework.targets.any { (pkg, state) -> pkg in framework.scope && state.canReload() } ->
+            "模块待更新" to "在下方「客户端作用域」点热重载。旧版无法交接时需重启一次游戏。"
+        framework.targets.values.any { it == HookedTarget.State.RELOADING } ->
+            "正在热重载" to "请稍后刷新状态，确认游戏已加载新版模块。"
+        framework.targets.keys.any { it in clients && it in framework.scope } ->
             "已同步配置" to "已加载的客户端会自动读取更改。装扮在下次读取资料时更新。"
         else -> "已同步配置" to "已勾选 $active 个客户端。启动游戏后自动读取配置。"
     }
@@ -251,15 +256,23 @@ private fun Overview(app: MaxApp) {
             if (i > 0) DividerLine()
             Line(label, pkg) {
                 val text = when {
-                    pkg in framework.running -> "进程已加载"
+                    framework.targets[pkg] == HookedTarget.State.UP_TO_DATE -> "模块已更新"
+                    framework.targets[pkg] == HookedTarget.State.RELOADING -> "切换中"
+                    framework.targets[pkg] == HookedTarget.State.FAILED -> "切换失败"
+                    framework.targets[pkg] == HookedTarget.State.STALE -> "仍在用旧版"
                     pkg in framework.scope -> "已勾选"
                     framework.api == 0 -> "未连接"
                     else -> "未勾选"
                 }
-                Text(text, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(text, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
+                    if (pkg in framework.scope && framework.targets[pkg].canReload()) {
+                        TextButton(onClick = { app.reload(pkg) }) { Text("热重载") }
+                    }
+                }
             }
         }
         TextButton(onClick = app::refresh, modifier = Modifier.align(Alignment.End)) { Text("刷新状态") }
     }
-    Caption("修改会自动保存并同步。首次启用模块、升级安装包或更改作用域后，请重启游戏。")
+    Caption("覆盖安装后，支持 API 102 热重载的框架会自动切换新版。首次启用、从不支持交接的旧版升级或更改作用域后，请重启一次游戏。")
 }

@@ -42,9 +42,28 @@ internal data class Advice(
 }
 
 internal object MahjongEngine {
+    // Go's runtime and the live table are process-wide. A replacement class
+    // loader must not start a second copy of that runtime.
+    @Volatile var nativeMethods = 0L
+        private set
+
+    @JvmStatic private external fun bindings(): Long
+    @JvmStatic private external fun rebind(methods: Long): Boolean
+
+    fun restore(methods: Long) {
+        if (methods != 0L) {
+            check(rebind(methods))
+            nativeMethods = methods
+        }
+    }
+
     private val loaded by lazy {
-        runCatching { System.loadLibrary("mahjonghelper") }
-            .onFailure { Log.w(TAG, "麻将助手加载失败 · ${it.javaClass.simpleName}") }.isSuccess
+        runCatching {
+            if (nativeMethods == 0L) {
+                System.loadLibrary("mahjonghelper")
+                nativeMethods = bindings()
+            }
+        }.onFailure { Log.w(TAG, "麻将助手加载失败 · ${it.javaClass.simpleName}") }.isSuccess
     }
 
     fun warmUp() { loaded }
@@ -54,11 +73,20 @@ internal object MahjongEngine {
     private val search = SearchBudget(::step)
 
     /** Runs on a worker thread in both the game and the settings preview. */
-    @JvmOverloads fun read(data: ByteArray, applyOnly: Boolean = false, neural: Boolean = false): Advice {
+    @JvmOverloads fun read(
+        data: ByteArray,
+        applyOnly: Boolean = false,
+        neural: Boolean = false,
+        sanmaWins: Boolean = false,
+    ): Advice {
         if (!loaded) return Advice.unavailable
         return runCatching {
             val result = analyze(data, applyOnly, neural)
-            if (applyOnly) Advice.waiting else json.decodeFromString<Advice>(checkNotNull(result).decodeToString())
+            if (applyOnly) return Advice.waiting
+            val advice = json.decodeFromString<Advice>(checkNotNull(result).decodeToString())
+            if (advice.mortal?.sanmaWinOffer != true) advice
+            else if (sanmaWins) advice.copy(neural = "")
+            else advice.copy(mortal = null)
         }.getOrElse {
             Log.w(TAG, "麻将助手分析失败 · ${it.javaClass.simpleName}")
             Advice.unavailable
@@ -122,7 +150,11 @@ internal class SearchBudget(
 }
 
 /** Consume events in order. Only show the newest result, never a backlog of stale prompts. */
-internal class TableAssistant(private val modulePath: String? = null, private var neuralMode: Boolean = false) {
+internal class TableAssistant(
+    private val modulePath: String? = null,
+    private var neuralMode: Boolean = false,
+    private var sanmaWins: Boolean = false,
+) {
     private val ui = Handler(Looper.getMainLooper())
     private val generation = AtomicLong()
     private val lifecycle = AtomicLong()
@@ -137,13 +169,14 @@ internal class TableAssistant(private val modulePath: String? = null, private va
     private val policy = ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS, ArrayBlockingQueue(1),
         ThreadPoolExecutor.DiscardOldestPolicy()).apply { allowCoreThreadTimeOut(true) }
     val panel = FloatingPanel { stop() }
+    private var tiles: Thread? = null
 
     init {
         modulePath?.let { path ->
             // Never queue the first hand behind PNG decoding. Text remains
             // readable until the complete, immutable tile set is available.
             worker.execute { MahjongEngine.warmUp() }
-            thread(name = "MajsoulMax-Tiles", priority = Thread.MIN_PRIORITY) {
+            tiles = thread(name = "MajsoulMax-Tiles", priority = Thread.MIN_PRIORITY) {
                 runCatching { TileArt.fromModule(path) }
                     .onSuccess { ui.post { if (!worker.isShutdown) panel.refreshTiles() } }
                     .onFailure { Log.w(TAG, "无法加载牌面，将使用文字提示") }
@@ -163,9 +196,10 @@ internal class TableAssistant(private val modulePath: String? = null, private va
     }
 
     @Synchronized
-    fun changeMode(enabled: Boolean) {
-        if (neuralMode == enabled || worker.isShutdown) return
+    fun changeMode(enabled: Boolean, wins: Boolean) {
+        if (worker.isShutdown || (neuralMode == enabled && sanmaWins == wins)) return
         neuralMode = enabled
+        sanmaWins = wins
         // Re-evaluate after all already queued actions. Never replay the last draw.
         enqueue("""{"name":"refresh"}""".toByteArray())
     }
@@ -175,12 +209,12 @@ internal class TableAssistant(private val modulePath: String? = null, private va
         if (worker.isShutdown) return
         val index = generation.incrementAndGet()
         val neural = neuralMode
+        val wins = sanmaWins
         // Queueing time counts against the budget. Stale events still
         // advance the table in order but do not start a new analysis.
         val deadline = System.nanoTime() + 80_000_000L
         fun schedule(data: ByteArray) = worker.execute {
-            if (worker.isShutdown) return@execute
-            val advice = MahjongEngine.read(data, applyOnly = generation.get() != index, neural = neural)
+            val advice = MahjongEngine.read(data, applyOnly = generation.get() != index, neural = neural, sanmaWins = wins)
             if (generation.get() != index) return@execute
             ui.post {
                 if (generation.get() == index) panel.show(advice)
@@ -213,10 +247,24 @@ internal class TableAssistant(private val modulePath: String? = null, private va
     }
 
     @Synchronized
-    fun stop() {
+    fun stop(drain: Boolean = false) {
         generation.incrementAndGet()
-        worker.shutdownNow()
+        // Only a code handoff drains already accepted actions. None of them
+        // may issue suggestions or launch another policy job after retirement.
+        if (drain) worker.shutdown() else worker.shutdownNow()
         policy.shutdownNow()
+        tiles?.interrupt()
+        ui.removeCallbacksAndMessages(null)
         detach()
+    }
+
+    val stopped get() = worker.isTerminated && policy.isTerminated && tiles?.isAlive != true
+
+    fun awaitStop() {
+        check(worker.awaitTermination(5, TimeUnit.SECONDS))
+        check(policy.awaitTermination(5, TimeUnit.SECONDS))
+        tiles?.join(5000)
+        check(tiles?.isAlive != true)
+        ui.removeCallbacksAndMessages(null)
     }
 }

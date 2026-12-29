@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.MotionEvent
@@ -33,6 +34,20 @@ internal class FloatingPanel(private val preview: Boolean = false, private val o
     private var xFraction = if (preview) 0.5f else 0f
     private var yFraction = if (preview) 0.78f else 0.12f
     private val onLayout = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> view?.position() }
+
+    fun savePosition() = Bundle().apply {
+        putFloat("x", xFraction)
+        putFloat("y", yFraction)
+        collapsed?.let { putBoolean("collapsed", it) }
+        putBoolean("closed", closed)
+    }
+
+    fun restorePosition(state: Bundle) {
+        xFraction = state.getFloat("x", xFraction).coerceIn(0f, 1f)
+        yFraction = state.getFloat("y", yFraction).coerceIn(0f, 1f)
+        if (state.containsKey("collapsed")) collapsed = state.getBoolean("collapsed")
+        closed = state.getBoolean("closed")
+    }
 
     fun attach(activity: Activity) {
         if (closed || activity.isDestroyed || activity.isFinishing) return
@@ -65,7 +80,7 @@ internal class FloatingPanel(private val preview: Boolean = false, private val o
         if (!preserveScroll) {
             recommendation = null
             indicator = result.mortal?.indicator.orEmpty()
-            policyName = result.mortal?.model?.title.orEmpty()
+            policyName = result.mortal?.title.orEmpty()
             policy = if (result.mortal == null) "" else "$policyName · 分析中…"
         }
         advice = if (result.mortal == null) result else result.copy(mortal = null)

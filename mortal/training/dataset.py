@@ -1,5 +1,6 @@
 """Build supervised, game-disjoint samples with Mateces' own v5 state machine."""
 
+import argparse
 import json
 import os
 import subprocess
@@ -38,8 +39,20 @@ def build(directory):
 
 
 if __name__ == "__main__":
-    directory, games, output = (Path(p).resolve() for p in sys.argv[1:])
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("build", "games", "output"):
+        parser.add_argument(name, type=Path)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--joint", action="store_true", help="All observable choices, including ron and tsumo")
+    mode.add_argument("--wins-only", action="store_true", help="Complement the original non-win shards")
+    args = parser.parse_args()
+    directory, games, output = args.build.resolve(), args.games.resolve(), args.output.resolve()
     exe = build(directory)
+    command = [exe, json.dumps(CHANNELS)]
+    if args.joint:
+        command.append("--joint")
+    elif args.wins_only:
+        command.append("--wins-only")
     lines = games.read_bytes().splitlines(keepends=True)
     output.mkdir(parents=True, exist_ok=True)
 
@@ -47,7 +60,7 @@ if __name__ == "__main__":
         block = lines[50 * i : 50 * (i + 1)]
         tmp = output / f"{i}.tmp"
         with tmp.open("wb") as f:
-            subprocess.run([exe, json.dumps(CHANNELS)], input=b"".join(block), stdout=f, check=True)
+            subprocess.run(command, input=b"".join(block), stdout=f, check=True)
         tmp.replace(output / f"{i}.bin")
 
     with ThreadPoolExecutor(4) as p:

@@ -142,3 +142,26 @@ func TestSnapshotRejectsInvalidStateAndRecovers(t *testing.T) {
 		t.Fatal(r.p)
 	}
 }
+
+func TestSnapshotTailDoesNotRepeatPonOrNorth(t *testing.T) {
+	var r round
+	a := eastThree()
+	pon := a.Snapshot.Table[0].Melds[0]
+	pon.Name, pon.Seat, pon.Step = "meld", 0, 120
+	a.Actions = []action{pon, {Name: "draw", Step: 121, Seat: 0, Tile: "7p", Left: new(9)}}
+	r.update(a)
+	if r.p == nil || len(r.p.Melds) != 1 || r.step != 121 {
+		t.Fatal(r.p, r.step)
+	}
+	b := start("123456p34678s55z", 0)
+	b.Left = new(53)
+	s := &tableSnapshot{b, make([]seatSnapshot, 3)}
+	s.Table[0].Melds = []action{{Tiles: []string{"4z"}}}
+	r.update(action{Name: "restore", Snapshot: s, Actions: []action{
+		{Name: "north", Seat: 0, Step: 17},
+		{Name: "draw", Seat: 0, Tile: "7z", Left: new(52), Step: 18},
+	}})
+	if r.p == nil || r.p.NukiDoraNum != 1 || r.p.LeftTiles34[30] != 3 || r.drawn != "7z" {
+		t.Fatal(r.p)
+	}
+}

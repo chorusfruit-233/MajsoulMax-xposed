@@ -34,6 +34,7 @@
   "helperSwitch": false,
   "panelSwitch": false,
   "neuralMode": false,
+  "sanmaWins": false,
   "modSwitch": true,
   "autoUpdate": false,
   "liqiVersion": "0.16.304-4.0.52"

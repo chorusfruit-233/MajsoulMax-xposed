@@ -7,6 +7,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.edit
+import io.github.libxposed.service.HookedTarget
+import io.github.libxposed.service.HotReloadResult
 import io.github.libxposed.service.XposedService
 import io.github.libxposed.service.XposedServiceHelper
 import java.util.UUID
@@ -31,11 +33,13 @@ fun bundled(read: (String) -> String): Snapshot {
     return Snapshot(config.checked(), Catalog.parse(version, read("max_data.yaml")), "bundled-$version")
 }
 
+internal fun HookedTarget.State?.canReload() = this == HookedTarget.State.STALE || this == HookedTarget.State.FAILED
+
 data class Framework(
     val name: String = "",
     val api: Int = 0,
     val scope: Set<String> = emptySet(),
-    val running: Set<String> = emptySet(),
+    val targets: Map<String, HookedTarget.State> = emptyMap(),
     val synced: Boolean = false,
 )
 
@@ -127,6 +131,40 @@ class MaxApp : Application(), XposedServiceHelper.OnServiceListener {
         }
     }
 
+    // Updates normally trigger autoHotReload in the framework. Offer an
+    // explicit retry only for running, scoped main processes on old code.
+    fun reload(pkg: String) {
+        val active = service ?: return
+        if (pkg !in clients || pkg !in framework.scope || framework.api < 102) return
+        scope.launch {
+            val submitted = withContext(Dispatchers.IO) {
+                runCatching {
+                    val target = active.runningTargets.singleOrNull { it.processName == pkg && it.state.canReload() }
+                        ?: return@runCatching false
+                    active.hotReloadModule(target, null) { _, result ->
+                        scope.launch callback@{
+                            if (service !== active) return@callback
+                            message = when (result.status()) {
+                                HotReloadResult.Status.SUCCEEDED -> "模块已热重载"
+                                HotReloadResult.Status.PROCESS_DIED -> "游戏已退出，启动后会加载新版"
+                                HotReloadResult.Status.IN_PROGRESS -> "正在热重载，请稍后刷新"
+                                HotReloadResult.Status.UNSUPPORTED -> "框架暂不支持热重载，请重启游戏"
+                                HotReloadResult.Status.FAILED -> if (result.message() == null)
+                                    "旧模块无法交接，请重启一次游戏" else "热重载失败，请检查框架日志或重启游戏"
+                            }
+                            refresh()
+                        }
+                    }
+                    true
+                }.getOrDefault(false)
+            }
+            if (service === active) {
+                if (!submitted) message = "未提交热重载，请确认游戏进程状态"
+                refresh()
+            }
+        }
+    }
+
     private suspend fun sync() {
         val active = service ?: return
         val value = snapshot ?: return
@@ -134,14 +172,16 @@ class MaxApp : Application(), XposedServiceHelper.OnServiceListener {
         val state = withContext(Dispatchers.IO) {
             runCatching {
                 val api = active.apiVersion
-                val running = runCatching { active.runningTargets.map { it.processName }.toSet() }.getOrDefault(emptySet())
+                val targets = runCatching {
+                    active.runningTargets.filter { it.processName in clients }.associate { it.processName to it.state }
+                }.getOrDefault(emptyMap())
                 val bound = active.scope.toSet()
                 val ok = api >= 102 && runCatching {
                     val prefs = active.getRemotePreferences(PREFERENCES)
                     val payload = json.encodeToString(value)
                     prefs.syncSnapshot(payload, confirmed)
                 }.getOrDefault(false)
-                Framework(active.frameworkName, api, bound, running, ok)
+                Framework(active.frameworkName, api, bound, targets, ok)
             }.getOrDefault(Framework())
         }
         if (service === active) framework = state

@@ -1,9 +1,19 @@
 -- Private in-process feed. Never consult the HTTP filters, copy opaque bytes,
 -- or pass account identifiers, player profiles or network messages to Go.
-return function(M, emit, json, neural)
+return function(M, emit, json, neural, saved, decode)
     local handlers = {}
     local account, me, players, pending, header
     local active, reconnecting, since
+    local game, requested, echo
+    if saved then
+        game, requested, echo = saved.game, saved.requested, saved.echo
+        account, me, players, pending, header = saved.account, saved.me, saved.players, saved.pending, saved.header
+        active, reconnecting, since = saved.active, saved.reconnecting, saved.since
+    end
+    local function checkpoint()
+        return {game=game, requested=requested, echo=echo, account=account, me=me, players=players, pending=pending, header=header,
+                active=active, reconnecting=reconnecting, since=since}
+    end
     local names = {
         ActionNewRound="start", ActionDealTile="draw", ActionDiscardTile="discard",
         ActionChiPengGang="meld", ActionAnGangAddGang="kan", ActionBaBei="north",
@@ -13,47 +23,74 @@ return function(M, emit, json, neural)
     }
     local function send(event)
         local data = json.encode(event)
-        if #data > 262144 then event, data = {name="sync"}, '{"name":"sync"}' end
+        if #data > 262144 then event, data = {name="missing"}, '{"name":"missing"}' end
         if event.name == "reset" or event.name == "end" or event.name == "sync" or event.name == "unsupported" then
-            active, reconnecting, since = nil, nil, nil
+            active, reconnecting, since, echo = nil, nil, nil, nil
         elseif event.name == "start" or event.name == "restore" then
-            active, reconnecting, since = true, nil, nil
+            local tail = event.actions and event.actions[#event.actions]
+            active = not tail or (tail.name ~= "end" and tail.name ~= "unsupported")
+            reconnecting, since = nil, nil
         end
         emit(5, data)
     end
-    function handlers.ResLogin(msg)
-        -- Refreshing the lobby identity during a match does not start a
-        -- different game. Keep the authenticated seat until it changes.
-        if me and account and account == msg.account_id then return end
-        account, me, players, pending, header = msg.account_id, nil, nil, nil, nil
+    local function reset()
+        me, players, pending, header, echo = nil, nil, nil, nil, nil
         send({name="reset"})
+    end
+    function handlers.ResLogin(msg)
+        local id = msg.account_id or 0
+        if id <= 0 or account == id and (me ~= nil or active or pending) then return end
+        if account ~= id then game, requested = nil, nil end
+        account = id
+        reset()
+    end
+    local function gameId(msg)
+        local id = msg.game_uuid
+        if id and id ~= "" then return id end
+    end
+    function handlers.ReqAuthGame(msg)
+        -- Used only to identify a re-entry. Never read the credential or
+        -- include either identifier in the panel feed.
+        if (msg.account_id or 0) > 0 and msg.account_id ~= account then handlers.ResLogin(msg) end
+        requested = gameId(msg)
     end
     function handlers.ResAuthGame(msg)
         local previous, count = me, players
-        me, players, pending, header = nil, #(msg.seat_list or {}), nil, nil
-        for i, id in ipairs(msg.seat_list or {}) do
-            if account and account > 0 and id == account then me = i - 1 end
+        local same = requested and game and requested == game
+        local changed = requested and game and requested ~= game
+        game, requested = requested or game, nil
+        pending, header, echo = nil, nil, nil
+        local reentry = active and not changed and (same or msg.is_game_start)
+        if #(msg.seat_list or {}) > 0 or not reentry then
+            me, players = nil, #(msg.seat_list or {})
+            for i, id in ipairs(msg.seat_list or {}) do
+                if account and id == account then me = i - 1 end
+            end
         end
-        if msg.is_game_start and active and me ~= nil and previous == me and count == players then
-            -- Re-authentication of a running game can be followed by just
-            -- the missing tail. Quarantine the old hand until it is verified.
+        if reentry and me ~= nil and previous == me and count == players then
             reconnecting = true
             send({name="recovering"})
         else
             send({name=msg.is_game_start and "sync" or "reset"})
         end
     end
-    function handlers.NotifyRoomGameStart()
-        pending, header = nil, nil
-        if active then send({name="reset"}) end
+    function handlers.NotifyRoomGameStart(msg)
+        local id = gameId(msg)
+        if id and id == game then return end
+        game, requested = id, nil
+        if active or pending then reset() else me, players = nil, nil end
     end
     handlers.NotifyMatchGameStart = handlers.NotifyRoomGameStart
     function handlers.ReqSyncGame(msg)
         -- Read only the client's cursor. No request is sent or modified.
         since = M.optional(msg, "step")
+        if active and not reconnecting then
+            reconnecting = true
+            send({name="recovering", since=since})
+        end
     end
     function handlers.NotifyGameEndResult()
-        pending, header = nil, nil
+        game, requested, pending, header, echo = nil, nil, nil, nil, nil
         send({name="end"})
     end
     handlers.NotifyGameTerminate = handlers.NotifyGameEndResult
@@ -160,6 +197,56 @@ return function(M, emit, json, neural)
         header = {kind=actionKind(msg.name), step=M.optional(msg, "step")}
     end
 
+    -- Use the same field projection for typed tables, nested protobuf actions
+    -- and the host's later callbacks. An empty/default object is not a draw.
+    local function readAction(item, kind)
+        if type(item.data) == "table" then return project(kind, item.data) end
+        if kind == "end" or kind == "unsupported" then return {name=kind} end
+        if not decode or type(item.data) ~= "string" then return end
+        local obj = decode(item.name:match("([%w_]+)$"), item.data)
+        if not obj then return end
+        local row = project(kind, obj)
+        if kind == "start" and (#row.tiles == 13 or #row.tiles == 14)
+            or kind == "draw" and (row.left or M.optional(obj, "tile") or M.optional(obj, "seat"))
+            or (kind == "discard" or kind == "kan") and row.tile and #row.tile == 2
+            or kind == "meld" and #row.tiles >= 3 and #row.tiles == #row.froms
+            or (kind == "north" or kind == "reach") and M.optional(obj, "seat") then
+            return row
+        end
+    end
+
+    -- Some versions parse the same nested messages again, without headers.
+    -- Match the ordered public projections only. Never retain the bytes.
+    local function matches(a, b)
+        for k, v in pairs(a) do
+            if k ~= "step" and k ~= "numbered" then
+                if type(v) == "table" then
+                    if not b[k] or #v ~= #b[k] then return false end
+                    for i, value in ipairs(v) do
+                        if b[k][i] ~= value then return false end
+                    end
+                elseif v ~= b[k] then return false end
+            end
+        end
+        for k in pairs(b) do
+            if k ~= "step" and k ~= "numbered" and a[k] == nil then return false end
+        end
+        return true
+    end
+    local function repeated(row)
+        if not echo then return false end
+        local expected = echo[echo.cursor]
+        if (not row.step or not expected.step or row.step == expected.step) and matches(expected, row) then
+            echo.cursor = echo.cursor + 1
+            if not echo[echo.cursor] then echo = nil end
+            return true
+        end
+        -- An opaque row may be interleaved with already decoded ones.
+        -- It is consumed by the pending batch and has no entry in echo.
+        if not pending then echo = nil end
+        return false
+    end
+
     -- A reconnect can mix decoded tables with actions awaiting host decoding.
     local function advance()
         while pending.rows[pending.cursor] do pending.cursor = pending.cursor + 1 end
@@ -178,13 +265,14 @@ return function(M, emit, json, neural)
     function handlers.ResSyncGame(msg)
         if msg.is_end then handlers.NotifyGameEndResult(); return end
         local restore = M.optional(msg, "game_restore")
+        local duplicates, bytes = {cursor=1}, 0
         local batch = {rows={}, kinds={}, steps={}, cursor=1, step=M.optional(msg,"step"),
                        since=since, snapshot=restore and snapshot(M.optional(restore, "snapshot"))}
         since = nil
         restore = restore or {}
         if #(restore.actions or {}) > 1024 then
             pending, header = nil, nil
-            send({name=batch.snapshot and "restore" or "sync", snapshot=batch.snapshot})
+            send({name=batch.snapshot and "restore" or "missing", snapshot=batch.snapshot, step=batch.step})
             return
         end
         for index, item in ipairs(restore.actions or {}) do
@@ -195,21 +283,28 @@ return function(M, emit, json, neural)
                 if not batch.steps[i] and batch.since and batch.step == batch.since + #restore.actions then
                     batch.steps[i] = batch.since + index - 1
                 end
-                if type(item.data) == "table" then
-                    batch.rows[i] = project(kind, item.data)
-                    batch.rows[i].step = batch.steps[i]
+                if type(item.data) == "string" then bytes = bytes + #item.data end
+                if bytes <= 262144 then
+                    local ok, row = pcall(readAction, item, kind)
+                    if ok and row then
+                        row.step = batch.steps[i]
+                        if row.name == "start" and row.step == 0 then row.numbered = true end
+                        batch.rows[i] = row
+                        if type(item.data) == "string" then duplicates[#duplicates+1] = row end
+                    end
                 end
             end
         end
         -- A successful empty acknowledgement carries no change to the hand.
         if #batch.kinds == 0 and not batch.snapshot then
-            if reconnecting and not pending then
+            if (reconnecting or active and batch.since) and not pending then
                 reconnecting = nil
                 send({name="resume", step=batch.step, since=batch.since})
             end
             return
         end
         pending, header = batch, nil
+        echo = nil
         advance()
         if pending then
             if pending.snapshot then
@@ -220,6 +315,7 @@ return function(M, emit, json, neural)
                 send({name="recovering", since=batch.since, step=batch.step})
             end
         end
+        if #duplicates > 0 then echo = duplicates end
     end
     handlers.ResEnterGame = handlers.ResSyncGame
     for name, key in pairs(names) do
@@ -227,7 +323,9 @@ return function(M, emit, json, neural)
         handlers[name] = function(msg)
             local row = project(kind, msg)
             if header and header.kind == kind then row.step = header.step end
+            if kind == "start" and row.step == 0 then row.numbered = true end
             header = nil
+            if repeated(row) then return end
             if pending then
                 local index = pending.cursor
                 if row.step then
@@ -238,6 +336,7 @@ return function(M, emit, json, neural)
                 local expected = pending.steps[index]
                 if pending.kinds[index] == kind and (not row.step or not expected or row.step == expected) then
                     row.step = expected or row.step
+                    if kind == "start" and row.step == 0 then row.numbered = true end
                     pending.rows[index] = row
                     advance()
                     return
@@ -266,5 +365,7 @@ return function(M, emit, json, neural)
         end
     end
     -- Keep the local seat across toggles, but never finish a stale restore.
-    return handlers, function() pending, header, active, reconnecting, since = nil, nil, nil, nil, nil end
+    return handlers, function()
+        pending, header, active, reconnecting, since, echo = nil, nil, nil, nil, nil, nil
+    end, checkpoint
 end

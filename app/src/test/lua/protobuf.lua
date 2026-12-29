@@ -323,6 +323,83 @@ roundtrip("ActionDealTile",function(m)
     m.operation.operation_list:add().type=10
 end)
 assert(not localFeed[#localFeed].canNorth)
+-- The host may never materialize an EnterGame replay one action at a time.
+-- Reproduce that case with real generated classes, followed by the opposite
+-- case (a second parse of each action), then a second disconnect.
+local here = #localFeed
+local panelOnly = {config={settings={panelSwitch=true,neuralMode=true,modSwitch=false,helperSwitch=false}}}
+tick(panelOnly)
+local function authRequest()
+    roundtrip("ReqAuthGame",function(m)
+        m.game_uuid,m.account_id,m.token="test-private-table",123,"test-private-token"
+    end)
+end
+authRequest()
+roundtrip("ResAuthGame", function(m)
+    for _,id in ipairs({900,123,222,333}) do m.seat_list:append(id) end
+end)
+local function packed(name, init)
+    local obj = classes[".lq."..name]()
+    init(obj)
+    return obj:SerializeToString()
+end
+local function append(m, index, name, body)
+    local a = m.game_restore.actions:add()
+    a.name, a.data, a.step = ".lq."..name, body, index
+end
+local opening = packed("ActionNewRound",initial)
+local firstDiscard = packed("ActionDiscardTile",function(m) m.seat,m.tile=0,"9p" end)
+local firstDraw = packed("ActionDealTile",function(m)
+    m.seat,m.tile,m.left_tile_count,m.operation.seat=1,"7z",68,1
+    m.operation.operation_list:add().type=1
+end)
+local before = #localFeed
+local response = roundtrip("ResEnterGame",function(m)
+    m.step=4
+    append(m,1,"ActionNewRound",opening)
+    append(m,2,"ActionDiscardTile",firstDiscard)
+    append(m,3,"ActionDealTile",firstDraw)
+end)
+assert(response.game_restore.actions[1].data==opening and #localFeed==before+1)
+local full = localFeed[#localFeed]
+assert(full.name=="restore" and #full.actions==3 and full.actions[1].self==1)
+assert(full.actions[2].step==2 and full.actions[3].tile=="7z" and full.actions[3].noRiichi)
+for _,a in ipairs(response.game_restore.actions) do classes[a.name]():ParseFromString(a.data) end
+assert(#localFeed==before+1)
+roundtrip("ActionDiscardTile",function(m) m.seat,m.tile,m.moqie=1,"7z",true end)
+authRequest()
+roundtrip("ResAuthGame",function() end)
+assert(localFeed[#localFeed].name=="recovering")
+roundtrip("ReqSyncGame",function(m) m.round_id,m.step="test-private-round",5 end)
+roundtrip("ResSyncGame",function(m)
+    m.step=7
+    append(m,5,"ActionDealTile",packed("ActionDealTile",function(d)
+        d.seat,d.left_tile_count,d.tile=2,67,"private"
+    end))
+    append(m,6,"ActionDiscardTile",packed("ActionDiscardTile",function(d) d.seat,d.tile=2,"1z" end))
+end)
+local tail = localFeed[#localFeed]
+assert(tail.name=="restore" and #tail.actions==2 and not tail.actions[1].tile)
+authRequest()
+roundtrip("ResAuthGame",function() end)
+roundtrip("ReqSyncGame",function(m) m.step=7 end)
+roundtrip("ResSyncGame",function(m) m.step=7 end)
+assert(localFeed[#localFeed].name=="resume")
+roundtrip("ActionPrototype",function(m) m.name,m.step="ActionDealTile",7 end)
+roundtrip("ActionDealTile",function(m) m.seat,m.left_tile_count=3,66 end)
+roundtrip("ActionDiscardTile",function(m) m.seat,m.tile=3,"2z" end)
+roundtrip("ActionDealTile",function(m) m.seat,m.left_tile_count=0,65 end)
+roundtrip("ActionDiscardTile",function(m) m.seat,m.tile=0,"3z" end)
+roundtrip("ActionPrototype",function(m) m.name,m.step="ActionDealTile",11 end)
+roundtrip("ActionDealTile",function(m) m.seat,m.left_tile_count,m.tile=1,64,"6z" end)
+local trace = {}
+for i=here+1,#localFeed do trace[#trace+1] = localFeed[i] end
+local encoded = json.encode(trace)
+assert(not encoded:find("private") and not encoded:find("account") and not encoded:find("token"))
+local output = assert(io.open("panel-reentry.json","w"))
+output:write(encoded)
+output:close()
+
 -- The same typed classes must pick up new settings, including when other
 -- features are disabled. Check for duplicate delivery after repeated edits.
 local priorHTTP, priorPanel, priorChoices = #received, #localFeed, #choices

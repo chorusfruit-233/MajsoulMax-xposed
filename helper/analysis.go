@@ -243,6 +243,15 @@ func (r *round) analyzeWith(plan *search) advice {
 			a.Heading = "可自摸"
 		}
 		a.Note = "以游戏提供的操作为准"
+		if r.neural && r.players == 4 {
+			a.Neural = ""
+			if r.ron {
+				a.Note = "跳过荣和会造成同巡振听"
+				if r.p.IsRiichi {
+					a.Note = "立直后跳过荣和，本局只能自摸"
+				}
+			}
+		}
 		return a
 	}
 	h := r.p.HandTiles34

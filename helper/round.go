@@ -13,6 +13,7 @@ import (
 type action struct {
 	Name                              string
 	Step                              int
+	Numbered                          bool // distinguishes an explicit zero from an omitted step
 	Since                             *int // first action requested by the game during a resync
 	Hand                              string
 	Players, Dealer, Wind, Seat, Mode int
@@ -40,9 +41,12 @@ type opponent struct {
 type round struct {
 	firstDeadline       time.Time // only set on a live analysis snapshot
 	neural              bool      // chosen per analysis, never part of a restored hand
+	origin              []string  // tiles at the accepted deal or snapshot, until the next boundary
 	history             []action  // decisions since a verified start
 	recovery            *recovery
+	unsequenced         []action // latest cursorless sync, for duplicate replies
 	step                int
+	zeroStep            bool // step 0 is confirmed by a header or request for step 1
 	last                actionKey
 	p                   *model.PlayerInfo
 	me, players, dealer int
@@ -62,7 +66,7 @@ type round struct {
 	status              advice
 }
 
-var outOfSync = advice{Heading: "等待重新同步", Note: "牌局数据不完整，将在重连或下一局恢复。", Idle: true}
+var outOfSync = advice{Heading: "等待重新同步", Note: "手牌还不完整。保持面板开启，收到快照、完整回放或下一局发牌后自动恢复。", Idle: true}
 var waiting = advice{Heading: "等待开局", Note: "识别到手牌后自动分析。拖动标题可移动面板。", Idle: true}
 
 func (r *round) receive(a action) advice {
@@ -74,14 +78,9 @@ func (r *round) receive(a action) advice {
 func (r *round) update(a action) {
 	switch a.Name {
 	case "restore":
-		if a.Snapshot == nil && len(a.Actions) > 0 && a.Actions[0].Name != "start" {
-			r.catchUp(a)
-		} else {
-			*r = r.restore(a)
-			if r.p != nil && r.step == 0 && a.Step > 0 {
-				r.step = a.Step - 1
-			}
-		}
+		r.rebuild(a)
+	case "missing":
+		r.missing()
 	case "recovering":
 		r.pause()
 		if r.recovery != nil {
@@ -96,8 +95,18 @@ func (r *round) update(a action) {
 		case "draw", "discard", "meld", "north", "kan", "reach":
 			// A live packet can overtake the resync response. Never
 			// invalidate the last good hand by applying it across a gap.
-			if r.recovery != nil || r.step > 0 && a.Step > r.step+1 {
+			if r.recovery != nil || r.anchored() && a.Step > r.step+1 {
 				r.catchUp(action{Actions: []action{a}})
+				return
+			}
+			if r.p != nil {
+				next := r.candidate()
+				next.apply(a)
+				if next.p != nil {
+					*r = next
+				} else {
+					r.missing()
+				}
 				return
 			}
 		}
@@ -110,7 +119,15 @@ func (r *round) current(plan *search) advice {
 		if r.status.Heading == "" {
 			return waiting
 		}
-		return r.status
+		status := r.status
+		if q := r.recovery; q != nil && !q.missing {
+			if q.through > q.base.step || len(q.rows) > 0 {
+				status.Note = "中间缺少牌局动作。已保留手牌，等游戏补齐后自动继续。"
+			} else {
+				status.Note = "已保留上一次确认的手牌，正在等游戏核对进度。"
+			}
+		}
+		return status
 	}
 	return r.analyzeWith(plan)
 }
@@ -130,7 +147,7 @@ func (r *round) apply(a action) {
 		*r = round{status: advice{Heading: "特殊玩法", Note: "仅分析标准日麻对局。", Idle: true}}
 		return
 	case "start":
-		*r = round{step: a.Step}
+		*r = round{step: a.Step, zeroStep: a.Numbered && a.Step == 0, last: actionKey{name: "start", seat: a.Dealer}}
 		if !r.start(a) {
 			*r = round{status: outOfSync}
 		} else if len(a.Scores) == r.players && len(a.Doras) == 1 {
@@ -155,7 +172,16 @@ func (r *round) apply(a action) {
 		*r = round{status: outOfSync}
 		return
 	}
-	r.last, r.step = key, a.Step
+	r.unsequenced = nil
+	if a.Name != "reach" {
+		r.last = key
+	}
+	if a.Step > 0 {
+		r.step = a.Step
+	} else if r.anchored() {
+		// Missing ActionPrototype on an otherwise normal live action.
+		r.step++
+	}
 	if len(r.history) >= 256 {
 		r.history = nil
 	} else if r.history != nil {
@@ -178,6 +204,7 @@ func (r *round) initTable(a action) bool {
 		return false
 	}
 	r.players, r.dealer, r.me = a.Players, a.Dealer, -1
+	r.origin = a.Tiles
 	r.p = model.NewSimplePlayerInfo(make([]int, 34), nil)
 	r.p.RoundWindTile = 27 + a.Wind
 	r.nextSeat = (r.dealer + 1) % r.players

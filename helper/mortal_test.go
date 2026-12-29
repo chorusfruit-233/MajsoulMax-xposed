@@ -113,3 +113,53 @@ func TestSanmaPractice(t *testing.T) {
 		t.Fatal(a)
 	}
 }
+
+func TestS42RonAndTsumo(t *testing.T) {
+	a := start("1234m456p678s555z", 1)
+	a.Scores, a.Doras = []int{25000, 25000, 25000, 25000}, []string{"9p"}
+	var r round
+	r.update(a)
+	r.update(action{Name: "discard", Seat: 0, Tile: "4m", Ron: true})
+	m := r.mortalInput()
+	if m == nil || m.Labels[43] != "荣和" || m.Labels[45] != "跳过" || m.Labels[3] != "" {
+		t.Fatal(m)
+	}
+	r.p.IsRiichi = true
+	if ready := r.mortalInput(); ready == nil || ready.Labels[43] != "荣和" {
+		t.Fatal("post-riichi ron missing")
+	}
+	r.furiten = true
+	if r.mortalInput() != nil {
+		t.Fatal("conflicting furiten flag")
+	}
+	r.update(action{Name: "draw", Seat: 1, Tile: "4m", Tsumo: true})
+	m = r.mortalInput()
+	if m == nil || m.Labels[43] != "自摸" || m.Labels[45] != "" || m.Labels[3] != "打 四万" {
+		t.Fatal(m)
+	}
+	for i, label := range m.Labels {
+		if i != 3 && i != 43 && label != "" {
+			t.Fatalf("illegal post-riichi action %d: %s", i, label)
+		}
+	}
+	r.ron = true
+	if r.mortalInput() != nil {
+		t.Fatal("ambiguous win type")
+	}
+	r.ron = false
+	r.history = nil
+	if r.mortalInput() != nil || r.analyze().Heading != "可自摸" {
+		t.Fatal("lost prompt with incomplete history")
+	}
+}
+
+func TestSanmaWinHasSeparateActionAndGamePrompt(t *testing.T) {
+	a := sanmaOffer("123456p678s555z44z")
+	a.Scores, a.Doras, a.Tsumo = []int{35000, 35000, 35000}, []string{"9m"}, true
+	var r round
+	r.update(a)
+	m := r.mortalInput()
+	if m == nil || m.Labels[41] != "自摸" || m.Labels[38] != "拔北" || m.Labels[43] != "" || r.analyze().Heading != "可自摸" {
+		t.Fatal(m)
+	}
+}

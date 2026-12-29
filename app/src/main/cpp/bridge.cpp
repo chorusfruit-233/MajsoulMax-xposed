@@ -2,26 +2,13 @@
 
 #include <android/log.h>
 #include <atomic>
-#include <cstring>
-#include <dlfcn.h>
 #include <jni.h>
 #include <memory>
 #include <string>
 
-// LSPosed native API: https://github.com/LSPosed/LSPosed/wiki/Native-Hook
-using LibraryLoaded = void (*)(const char*, void*);
-struct NativeAPIEntries {
-    uint32_t version;
-    int (*hook)(void*, void*, void**);
-    int (*unhook)(void*);
-};
-
 namespace {
-using Update = int (*)(lua_State*, float, float);
-const NativeAPIEntries* api = nullptr;
 Runtime lua{};
-Update original = nullptr;
-std::atomic_flag installed = ATOMIC_FLAG_INIT;
+bool resolved = false;
 struct Snapshot {
     jint generation;
     std::string json;
@@ -60,52 +47,53 @@ void dispatch(int kind, const char* text, size_t size, jint generation) {
     if (status == JNI_EDETACHED) vm->DetachCurrentThread();
 }
 
-int emit(lua_State* state) {
-    if (lua.gettop(state) != 3 || lua.type(state, 1) != 3 || lua.type(state, 2) != 4 || lua.type(state, 3) != 3) return 0;
-    double kind = lua.tonumber(state, 1);
-    if (!(kind >= 1 && kind <= 5)) return 0;
-    size_t length = 0;
-    const char* data = lua.tolstring(state, 2, &length);
-    const double generation = lua.tonumber(state, 3);
-    if (generation >= 1 && generation <= INT32_MAX)
-        dispatch(static_cast<int>(kind), data, length, static_cast<jint>(generation));
-    return 0;
-}
-
-int update(lua_State* state, float dt, float unscaled) {
-    // Run only on the game's Lua thread. Preserve the stack and always return ToLua's result.
+void visit(void* handle, lua_State* state, Callback emit, int epoch) {
+    if (!resolved) {
+        resolved = true;
+        if (!lua.resolve(handle)) {
+            report("Unsupported ToLua ABI");
+            lua.gettop = nullptr;
+        }
+    }
     const auto snapshot = std::atomic_load(&config);
-    if (snapshot && !lua.visit(state, snapshot->json.data(), snapshot->json.size(), emit, snapshot->generation)) {
+    if (snapshot && lua.gettop &&
+        !lua.visit(state, snapshot->json.data(), snapshot->json.size(), emit, snapshot->generation, epoch))
         report("ToLua adapter inactive");
-    }
-    return original(state, dt, unscaled);
 }
 
-void loaded(const char* name, void* handle) {
-    if (!name || !handle) return;
-    const auto slash = std::strrchr(name, '/');
-    if (std::strcmp(slash ? slash + 1 : name, "libtolua.so") != 0 || installed.test_and_set()) return;
-    void* target = dlsym(handle, "tolua_update");
-    if (!target || !lua.resolve(handle)) {
-        report("Unsupported ToLua ABI");
-        return;
-    }
-    if (api->hook(target, reinterpret_cast<void*>(update), reinterpret_cast<void**>(&original)) != 0) {
-        report("ToLua callback unavailable");
-    }
+void release(JNIEnv* env) {
+    if (receiver) env->DeleteGlobalRef(receiver);
+    receiver = nullptr;
+    on_event = nullptr;
+    std::atomic_store(&config, std::shared_ptr<const Snapshot>{});
 }
 } // namespace
 
-extern "C" [[gnu::visibility("default"), gnu::used]]
-LibraryLoaded native_init(const NativeAPIEntries* entries) {
-    if (!entries || !entries->hook) return nullptr;
-    api = entries;
-    return loaded;
+extern "C" JNIEXPORT void JNICALL
+Java_io_github_chorusfruit_majsoulmax_NativeBridge_abort(JNIEnv* env, jclass) {
+    release(env);
+}
+
+// The port is internal, obtained only from bootstrap() or the preceding
+// generation's in-process saved state. Never accept it from service extras.
+extern "C" JNIEXPORT jboolean JNICALL
+Java_io_github_chorusfruit_majsoulmax_NativeBridge_connect(JNIEnv*, jclass, jlong address) {
+    auto* port = reinterpret_cast<const ProcessPort*>(address);
+    return port && port->version == 1 && receiver && port->attach(visit, dispatch);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_io_github_chorusfruit_majsoulmax_NativeBridge_disconnect(JNIEnv* env, jclass, jlong address) {
+    auto* port = reinterpret_cast<const ProcessPort*>(address);
+    if (!port || !port->detach(visit)) return JNI_FALSE;
+    // detach fences both render calls and Lua events before releasing the class.
+    release(env);
+    return JNI_TRUE;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_io_github_chorusfruit_majsoulmax_NativeBridge_configure(JNIEnv* env, jclass cls, jbyteArray payload, jint generation) {
-    if (!api || !payload || generation < 1) return JNI_FALSE;
+    if (!payload || generation < 1) return JNI_FALSE;
     const auto length = env->GetArrayLength(payload);
     if (length <= 0 || length > 384 * 1024) return JNI_FALSE;
     auto next = std::make_shared<Snapshot>();
@@ -113,8 +101,7 @@ Java_io_github_chorusfruit_majsoulmax_NativeBridge_configure(JNIEnv* env, jclass
     next->json.resize(length);
     env->GetByteArrayRegion(payload, 0, length, reinterpret_cast<jbyte*>(next->json.data()));
     if (env->ExceptionCheck()) return JNI_FALSE;
-    // configure is serialized by NativeBridge. These JNI references are
-    // process-wide and must never be replaced while dispatch is running.
+    // Bound before connect, released only after disconnect.
     if (!receiver) {
         if (env->GetJavaVM(&vm) != JNI_OK) return JNI_FALSE;
         on_event = env->GetStaticMethodID(cls, "onEvent", "(I[BI)V");
@@ -124,4 +111,9 @@ Java_io_github_chorusfruit_majsoulmax_NativeBridge_configure(JNIEnv* env, jclass
     }
     std::atomic_store(&config, std::shared_ptr<const Snapshot>(std::move(next)));
     return JNI_TRUE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_io_github_chorusfruit_majsoulmax_MahjongEngine_rebind(JNIEnv* env, jclass cls, jlong address) {
+    return address && env->RegisterNatives(cls, reinterpret_cast<const JNINativeMethod*>(address), 2) == JNI_OK;
 }

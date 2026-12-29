@@ -3,6 +3,8 @@ package io.github.chorusfruit.majsoulmax
 import android.app.Application
 import android.app.Instrumentation
 import android.content.SharedPreferences
+import io.github.libxposed.service.HookedTarget
+import io.github.libxposed.api.XposedModuleInterface.HotReloadingParam
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
 import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
@@ -33,6 +35,31 @@ class ModuleTest {
         assertFalse(versions.accepts(5, 2))
         assertFalse(versions.accepts(5, 3))
         assertTrue(versions.accepts(5, 4))
+    }
+
+    @Test fun codeUpdatesKeepOnlyContinuousPrivateVersions() {
+        val old = EventVersions()
+        old.advance(true)
+        old.advance(true)
+        val next = EventVersions()
+        next.restore(old.save())
+        next.advance(true)
+        assertTrue(next.accepts(5, 1))
+        assertTrue(next.accepts(5, 2))
+        for (kind in 1..4) assertFalse(next.accepts(kind, 2))
+        assertTrue(next.accepts(2, 3))
+        next.advance(false)
+        next.advance(true)
+        assertFalse(next.accepts(5, 3))
+    }
+
+    @Test fun reloadRequiresInitializedGameAndOutdatedTarget() {
+        assertTrue(HookedTarget.State.STALE.canReload())
+        assertTrue(HookedTarget.State.FAILED.canReload())
+        assertFalse(HookedTarget.State.RELOADING.canReload())
+        assertFalse(HookedTarget.State.UP_TO_DATE.canReload())
+        assertFalse(null.canReload())
+        assertFalse(MajsoulModule().onHotReloading(stub<HotReloadingParam> { method, _ -> error(method) }))
     }
 
     @Test fun failedRemoteWriteIsRetriedEvenIfCached() {

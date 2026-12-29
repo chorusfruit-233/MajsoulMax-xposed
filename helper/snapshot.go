@@ -33,7 +33,7 @@ func (r *round) restore(a action) round {
 	if len(rows) > 0 && rows[0].Name == "start" {
 		var replay round
 		for _, v := range rows {
-			replay.apply(v)
+			replay.update(v)
 		}
 		if !hasSnapshot || replay.p == nil && replay.status != outOfSync ||
 			replay.p != nil && replay.p.LeftDrawTilesCount <= base.p.LeftDrawTilesCount {
@@ -50,23 +50,58 @@ func (r *round) restore(a action) round {
 		if d := rows[i]; d.Name == "draw" && d.Left != nil && *d.Left >= base.p.LeftDrawTilesCount {
 			rows = rows[i+1:]
 			base.step = d.Step
+			if *d.Left == base.p.LeftDrawTilesCount && d.Seat == base.me && base.drawn != "" && d.Tile != "" {
+				if tileIndex, _ := tile(d.Tile); tileIndex >= 0 && base.p.HandTiles34[tileIndex] > 0 {
+					base.drawn, base.canNorth, base.tsumo = d.Tile, d.CanNorth, d.Tsumo
+					base.noRiichi, base.riichiTiles = d.NoRiichi, d.RiichiTiles
+				}
+			}
 			break
 		}
 	}
 	for _, v := range rows {
-		if v.Name == "discard" && v.Seat >= 0 && v.Seat < base.players && base.last.name == "" {
-			river := a.Snapshot.Table[v.Seat].River
-			if len(river) > 0 && river[len(river)-1] == v.Tile && (v.Seat != base.me || base.drawn == "") {
-				base.step = v.Step
-				continue
+		if base.last.name == "" && base.inSnapshot(a.Snapshot, v) {
+			base.step = v.Step
+			if v.Name == "kan" || v.Name == "north" || v.Name == "meld" && v.Mode == 2 {
+				base.nextSeat = v.Seat
 			}
+			continue
 		}
-		base.apply(v)
-		if base.p == nil {
-			break
-		}
+		base.update(v)
 	}
 	return base
+}
+
+// The action tail may describe the very turn captured by the snapshot.
+// Only skip actions already represented by the public table and hand size.
+func (r *round) inSnapshot(s *tableSnapshot, v action) bool {
+	if v.Seat < 0 || v.Seat >= r.players {
+		return false
+	}
+	p := s.Table[v.Seat]
+	if v.Seat == r.me && r.drawn != "" && v.Name != "meld" {
+		return false
+	}
+	switch v.Name {
+	case "discard":
+		return len(p.River) > 0 && p.River[len(p.River)-1] == v.Tile
+	case "north":
+		return r.players == 3 && s.Seat == v.Seat && len(p.Melds) > 0 && slices.Equal(p.Melds[len(p.Melds)-1].Tiles, []string{"4z"})
+	case "meld", "kan":
+		for _, m := range p.Melds {
+			if v.Name == "meld" && len(v.Tiles) >= 3 && slices.Equal(v.Tiles, m.Tiles) {
+				return true
+			}
+			if v.Name == "kan" && len(m.Tiles) == 4 {
+				t, _ := tile(v.Tile)
+				k, _ := tile(m.Tiles[0])
+				if t == k {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func (s *tableSnapshot) localSeat() int {

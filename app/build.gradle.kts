@@ -15,6 +15,22 @@ val helperSources = rootProject.layout.projectDirectory.dir("helper")
 val architectures = mapOf("arm64-v8a" to "aarch64-linux-android", "armeabi-v7a" to "armv7a-linux-androideabi")
 val minimumApi = 26
 
+// The JNI policy uses the C++ headers and ARM libraries from the same AAR.
+// Loading the Java OrtEnvironment would pin each retired module classloader.
+val ortVersion = "1.23.2"
+val ortAndroid = configurations.detachedConfiguration(
+    dependencies.create("com.microsoft.onnxruntime:onnxruntime-android:$ortVersion@aar")
+)
+val ortDir = layout.buildDirectory.dir("generated/ort")
+val extractOrt = tasks.register<Sync>("extractOrt") {
+    from({ zipTree(ortAndroid.singleFile) })
+    include("headers/*.h", "jni/arm*/libonnxruntime.so")
+    into(ortDir)
+}
+tasks.configureEach {
+    if (name.startsWith("configureCMake") || name.startsWith("buildCMake")) dependsOn(extractOrt)
+}
+
 android {
     namespace = "io.github.chorusfruit.majsoulmax"
     compileSdk = 37
@@ -24,8 +40,9 @@ android {
     defaultConfig {
         minSdk = minimumApi
         targetSdk = 37
-        versionCode = 10014
-        versionName = "1.0.0-test.15"
+        externalNativeBuild.cmake.arguments += "-DORT_DIR=${ortDir.get().asFile.invariantSeparatorsPath}"
+        versionCode = 10020
+        versionName = "1.0.0-test.20"
         ndk {
             abiFilters += architectures.keys
         }
@@ -37,7 +54,10 @@ android {
             version = "3.22.1"
         }
     }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -86,7 +106,7 @@ val helperTasks = architectures.map { (abi, compiler) ->
             environment("CC", host.resolve("bin/$compiler$minimumApi-clang$suffix").absolutePath)
         }
         commandLine("go", "build", "-mod=readonly", "-buildmode=c-shared", "-trimpath", "-buildvcs=false",
-            "-ldflags=-s -w -extldflags=-Wl,-z,max-page-size=16384,-soname,libmahjonghelper.so", "-o", output.get().asFile, ".")
+            "-ldflags=-s -w -extldflags=-Wl,-z,nodelete,-z,max-page-size=16384,-soname,libmahjonghelper.so", "-o", output.get().asFile, ".")
     }
 }
 androidComponents.onVariants { variant ->
@@ -105,8 +125,6 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core:1.7.8")
     implementation("androidx.activity:activity-compose:1.12.2")
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.23.2")
-    testRuntimeOnly("com.microsoft.onnxruntime:onnxruntime:1.23.2")
 
     testImplementation("io.github.libxposed:api:102.0.0")
     testImplementation("junit:junit:4.13.2")
@@ -117,6 +135,28 @@ dependencies {
 // Exercise the actual JNI boundary from the Linux Robolectric test process.
 if (System.getProperty("os.name") == "Linux") {
     val hostDir = layout.buildDirectory.dir("helper/host")
+    val ortLinux = configurations.detachedConfiguration(
+        dependencies.create("com.microsoft.onnxruntime:onnxruntime:$ortVersion@jar")
+    )
+    val hostOrt = tasks.register<Copy>("extractHostOrt") {
+        from({ zipTree(ortLinux.singleFile) })
+        include("ai/onnxruntime/native/linux-x64/libonnxruntime.so")
+        eachFile { path = "libonnxruntime.so.1" }
+        includeEmptyDirs = false
+        into(hostDir)
+    }
+    val hostPolicy = tasks.register<Exec>("buildHostPolicy") {
+        dependsOn(extractOrt, hostOrt)
+        val include = file(System.getProperty("java.home")).resolve("include")
+        val headers = ortDir.get().dir("headers").asFile
+        val source = file("src/main/cpp/policy.cpp")
+        val library = hostDir.get().file("libonnxruntime.so.1").asFile
+        val output = hostDir.get().file("libmaxpolicy.so").asFile
+        inputs.files(headers, source, library)
+        outputs.file(output)
+        commandLine("c++", "-std=c++17", "-shared", "-O2", "-fPIC", "-fvisibility=hidden",
+            "-I$include", "-I$include/linux", "-I$headers", source, library, "-Wl,-rpath,\$ORIGIN", "-o", output)
+    }
     val hostHelper = tasks.register<Exec>("buildHostHelper") {
         val include = file(System.getProperty("java.home")).resolve("include")
         val output = hostDir.map { it.file("libmahjonghelper.so") }
@@ -129,7 +169,7 @@ if (System.getProperty("os.name") == "Linux") {
             "-trimpath", "-buildvcs=false", "-o", output.get().asFile, ".")
     }
     tasks.withType<Test>().configureEach {
-        dependsOn(hostHelper, mortalTask)
+        dependsOn(hostHelper, hostPolicy, mortalTask)
         systemProperty("java.library.path", listOf(hostDir, hostEncoder).joinToString(File.pathSeparator) {
             it.get().asFile.absolutePath
         })

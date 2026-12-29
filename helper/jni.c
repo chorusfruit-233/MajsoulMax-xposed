@@ -1,6 +1,7 @@
 //go:build android || helperjni
 
 #include <jni.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include "_cgo_export.h"
@@ -34,4 +35,15 @@ Java_io_github_chorusfruit_majsoulmax_MahjongEngine_analyze(JNIEnv *env, jclass 
 JNIEXPORT jbyteArray JNICALL
 Java_io_github_chorusfruit_majsoulmax_MahjongEngine_step(JNIEnv *env, jclass cls, jlong ticket, jint micros) {
     return response(env, MajsoulStep(ticket, micros));
+}
+
+// A Go c-shared runtime owns process-lifetime threads and cannot be dlclosed.
+// Export only its two stateless JNI entry addresses, never a JNIEnv or class.
+JNIEXPORT jlong JNICALL
+Java_io_github_chorusfruit_majsoulmax_MahjongEngine_bindings(JNIEnv *env, jclass cls) {
+    static const JNINativeMethod methods[] = {
+        {"analyze", "([BZZ)[B", (void *)Java_io_github_chorusfruit_majsoulmax_MahjongEngine_analyze},
+        {"step", "(JI)[B", (void *)Java_io_github_chorusfruit_majsoulmax_MahjongEngine_step}
+    };
+    return (jlong)(intptr_t)methods;
 }

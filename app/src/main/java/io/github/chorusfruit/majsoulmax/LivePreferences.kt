@@ -4,20 +4,18 @@ import android.content.SharedPreferences
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 
-/** API 102 live configuration. A module code reload would retire our JNI and Lua callbacks. */
+/** Preference edits do not request code reloads. Owned by one module generation. */
 internal class LivePreferences(
     private val preferences: SharedPreferences?,
     private val defaults: () -> Snapshot,
     private val apply: (Snapshot) -> Unit,
 ) : SharedPreferences.OnSharedPreferenceChangeListener {
     private val main = Handler(Looper.getMainLooper())
-    private val worker = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val worker = Executors.newSingleThreadExecutor()
     private val sequence = AtomicLong()
     @Volatile private var applied: String? = null
 
@@ -39,14 +37,28 @@ internal class LivePreferences(
         if (value != null) applied = raw
     }
 
+    @Synchronized
+    fun stop() {
+        sequence.incrementAndGet()
+        runCatching { preferences?.unregisterOnSharedPreferenceChangeListener(this) }
+        worker.shutdownNow()
+        main.removeCallbacksAndMessages(null)
+    }
+
+    fun awaitStop() {
+        check(worker.awaitTermination(5, TimeUnit.SECONDS))
+        main.removeCallbacksAndMessages(null)
+    }
+
+    @Synchronized
     override fun onSharedPreferenceChanged(prefs: SharedPreferences, key: String?) {
-        if (key != null && key != SNAPSHOT) return
+        if (worker.isShutdown || (key != null && key != SNAPSHOT)) return
         val ticket = sequence.incrementAndGet()
-        worker.launch {
-            if (sequence.get() != ticket) return@launch
+        worker.execute {
+            if (sequence.get() != ticket) return@execute
             runCatching {
                 val raw = prefs.getString(SNAPSHOT, null)
-                if (raw == applied) return@launch
+                if (raw == applied) return@execute
                 val value = decode(raw)
                 main.post {
                     if (sequence.get() == ticket && raw != applied) {

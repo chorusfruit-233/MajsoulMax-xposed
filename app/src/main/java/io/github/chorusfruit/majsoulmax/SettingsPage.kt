@@ -28,10 +28,16 @@ internal fun GamePage(app: MaxApp) {
         Caption("先显示切牌建议，再按本机速度逐摸推演，算力充足时可算至流局。新牌到来时优先处理。开关自动同步。拖动标题移动面板，轻点收起或展开。",
             Modifier.padding(bottom = 10.dp))
         DividerLine()
-        Toggle("神经网络分析", s.neuralMode, "四麻使用 Mortal-S42，三麻使用 Mortal 移植版和自训模型。均在本机运行，关闭后使用传统算法。") {
+        Toggle("神经网络分析", s.neuralMode, "四麻由 Mortal-S42 判断切牌、鸣牌和是否和牌。三麻使用本地自训模型，综合牌效、打点和放铳风险。关闭后使用传统算法。") {
             settings(s.copy(neuralMode = it))
         }
-        if (s.neuralMode) Caption("请在开局前开启。助手会按人数自动选择模型，牌局记录不全时保留本地牌效参考。")
+        if (s.neuralMode) {
+            Caption("请在开局前开启。助手会按人数自动选择模型，牌局记录不全时保留本地牌效参考。")
+            DividerLine()
+            Toggle("三麻和牌判断（实验）", s.sanmaWins, "同一模型判断荣和、自摸或继续打牌，已补训国士无双等役满。仍可能建议放弃和牌，尚未证实能提高胜率。关闭时只提示可和牌。") {
+                settings(s.copy(sanmaWins = it))
+            }
+        }
         DividerLine()
         Practice(s.neuralMode)
     }
